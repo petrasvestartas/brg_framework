@@ -18,3 +18,7 @@
 - `mcp_brg_tna_compas_pillow_vault`: Pillow vault
 - `mcp_brg_tna_compas_barrel_vault`: Barrel vault
 - `mcp_brg_tna_compas_cross_vault`: Cross vault
+
+## Built projects
+
+- `mcp_brg_tna_compas_mada_pavilion`: MADA pavilion
