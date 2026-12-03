@@ -1,6 +1,6 @@
 Armadillo vault, tna_armadillo_vault.py: the form finding of the Armadillo vault (Venice Biennale 2016), a cut-stone shell of 399 voussoirs on three linear supports and one internal touchdown, with two openings.
 
-Rebuilt from Rippmann et al., "The Armadillo Vault: Computational design and digital fabrication of a freeform stone shell", Advances in Architectural Geometry 2016: the form diagram (710 nodes, 1989 edges, 46 supports) and the force diagram are read from the vector drawing of Fig. 5; the force densities are the published force edges in kN over their form edges in m. The crown, 3.96 m above the springing, is measured on the as-built stones of compas_dem (`data/armadillo.obj`). The data is in the repository template_tiling: https://github.com/petrasvestartas/template_tiling/blob/main/data/templates/armadillo/armadillo_form_diagram.json
+Rebuilt from Rippmann et al., "The Armadillo Vault: Computational design and digital fabrication of a freeform stone shell", Advances in Architectural Geometry 2016: the form diagram (710 nodes, 1989 edges, 46 supports) and the force diagram are read from the vector drawing of Fig. 5; the force densities are the published force edges in kN over their form edges in m. The heights are fitted to the 399 as-built stones of compas_dem (`data/armadillo.obj`): the springing level (0.48 m above the stones' bearing) and the force scale are the least-squares fit to the stones' middle surface, 0.16 m RMS. The data is in the repository template_tiling: https://github.com/petrasvestartas/template_tiling/blob/main/data/templates/armadillo/armadillo_form_diagram.json
 
 Checked against the published pair: the form diagram stays as drawn, the largest angle deviation is 0.06 degrees and the force edges are within 0.04 kN on average of the published ones.
 
@@ -18,7 +18,7 @@ from compas.geometry import Translation
 from compas_tna.diagrams import ForceDiagram
 from compas_tna.diagrams import FormDiagram
 from compas_tna.equilibrium import horizontal_nodal
-from compas_tna.equilibrium import vertical_from_zmax
+from compas_tna.equilibrium import vertical_from_q
 from compas_viewer import Viewer
 
 # 1. data: the published nodes and edges, the supports, the openings, the force densities and the bounds
@@ -33,7 +33,7 @@ vertex_of_xy = {tuple(round(c, 6) for c in form.vertex_attributes(key, "xy")): k
 vertex = [vertex_of_xy[(round(x, 6), round(y, 6))] for x, y in nodes]
 node = {key: i for i, key in enumerate(vertex)}
 
-# 3. supports: 46 nodes on the three linear supports and the internal touchdown, all on the springing level
+# 3. supports: 46 nodes on the three linear supports and the internal touchdown, all on one springing level
 supports = [vertex[int(i)] for i in data["supports"]]
 for key, support in zip(supports, data["supports"].values()):
     form.vertex_attributes(key, ["is_support", "z"], [True, support["z"]])
@@ -76,8 +76,9 @@ for edge, n in zip(edges, index):
 for _ in range(10):
     horizontal_nodal(form, force, alpha=100, kmax=500)
 
-# 8. vertical equilibrium: the highest node is at 3.96 m above the springing
-form, scale = vertical_from_zmax(form, zmax=data["zmax"], kmax=300, xtol=1e-4, rtol=1e-6)
+# 8. vertical equilibrium: self-weight at the force scale fitted to the stones as built
+scale = data["scale"]
+vertical_from_q(form, scale=scale, kmax=300, tol=1e-6)
 force.attributes["scale"] = scale
 
 print("supports:", len(supports))
