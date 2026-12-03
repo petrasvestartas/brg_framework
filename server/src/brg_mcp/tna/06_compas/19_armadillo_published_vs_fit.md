@@ -2,7 +2,7 @@ Armadillo vault, published against best fit, tna_armadillo_published_vs_fit.py: 
 
 Data and steps as in `mcp_brg_tna_compas_armadillo_best_fit`, run four times from the network of `mcp_brg_tna_compas_armadillo_as_built_stones`: the published force densities times the best single scale (no fit), then best fits with a pull of every force density to the published one of `REG` 0.3, 0.1 and 0.01.
 
-Result, left to right: 24.0, 4.8, 4.1 and 2.8 cm RMS off the middle surface of the stones, with 163, 643, 664 and 663 of the 664 free nodes inside them. The changes are local, mostly next to the openings and the supports; no group of edges (arches, fans, interior) is stiffer as a whole. The viewer shows four columns, each the stones with the network above and its force diagram below, all force diagrams at one scale, every edge grey where its force is the published one, red where the fit made it larger, blue where smaller.
+Result, left to right: 23.9, 4.9, 4.3 and 3.4 cm RMS off the middle surface of the stones, with 167, 639, 661 and 662 of the 664 free nodes inside them. The changes are local, mostly next to the openings and the supports; no group of edges (arches, fans, interior) is stiffer as a whole. The viewer shows four columns, each the stones with the network above and its force diagram below, all force diagrams at one scale, every edge grey where its force is the published one, red where the fit made it larger, blue where smaller.
 
 The script runs steps 1 and 2 first and step 3 four times, so it is one file; it takes about three minutes. Source: https://github.com/petrasvestartas/template_tiling/blob/main/examples/armadillo/06_published_vs_fit.py
 
@@ -199,21 +199,23 @@ print(f"   published q: crown {crown:.2f} m, network - stone middle {deviation.m
 # ==============================================================================
 
 SOLUTIONS = [{"ITERATIONS": 0, "REG": 0.1}, {"ITERATIONS": 50, "REG": 0.3}, {"ITERATIONS": 50, "REG": 0.1}, {"ITERATIONS": 50, "REG": 0.01}]
-PLAN = 0.3  # weight of the pull to the published plan, against 1 for height
+PLAN = 0.3  # weight of the pull to the corrected plan, against 1 for height
+EDGE = 0.05  # m, the open edges of the network this far inside the edge of the stones
+GRID = 0.05  # m, plan grid of the stone sampling
 BAND = 20.0  # weight of the penalty for a node outside the stones
 FOOT = 20.0  # weight of the penalty for a node beside the stones in plan
 MARGIN = 0.04  # m, every node at least this far inside the plan of the stones
 
 # 1. the stones as two height fields on a 8 cm plan grid: intrados and extrados, where there is one stone layer
-x, y = np.meshgrid(np.arange(V[:, 0].min(), V[:, 0].max(), 0.08), np.arange(V[:, 1].min(), V[:, 1].max(), 0.08))
+x, y = np.meshgrid(np.arange(V[:, 0].min(), V[:, 0].max(), GRID), np.arange(V[:, 1].min(), V[:, 1].max(), GRID))
 grid = np.column_stack([x.ravel(), y.ravel()])
-low, high = np.concatenate([np.column_stack(ray(chunk)) for chunk in np.array_split(grid, 50)]).T
+low, high = np.concatenate([np.column_stack(ray(chunk)) for chunk in np.array_split(grid, 150)]).T
 ok = np.isfinite(low) & (high - low > 0.02) & (high - low < 0.4)
 fields = [(LinearNDInterpolator(grid[ok], values), NearestNDInterpolator(grid[ok], values)) for values in (low[ok], high[ok])]
 
 # the plan of the stones as a signed distance on the same grid: negative over the stones, positive beside them
 covered = (np.isfinite(low) & (high > low)).reshape(x.shape)
-signed = 0.08 * (distance_transform_edt(~covered) - distance_transform_edt(covered))
+signed = GRID * (distance_transform_edt(~covered) - distance_transform_edt(covered))
 beside = RegularGridInterpolator((y[:, 0], x[0]), signed, bounds_error=False, fill_value=None)
 
 def footprint(xy):
@@ -251,6 +253,26 @@ for number, settings in enumerate(SOLUTIONS, 1):
         off = np.maximum(footprint(X0[fixed, :2]), 0.0)
         gx, gy = slope(footprint, X0[fixed, :2])
         X0[fixed, :2] -= (off / np.maximum(np.hypot(gx, gy), 1e-9))[:, None] * np.column_stack([gx, gy])
+
+    # the plan corrected to the stones: the nodes of the open edges and of the two openings onto the edge of the stones,
+    # EDGE inside it, the other free nodes carried along (their shift is the average of their neighbours' shifts)
+    rim = {v for face in form.faces_where(_is_loaded=False) for v in form.face_vertices(face)} | set(form.vertices_on_boundary())
+    rim = [k_i[v] for v in rim if k_i[v] not in set(fixed)]
+    inner = [i for i in free if i not in set(rim)]
+    plan = X0[:, :2].copy()
+    for _ in range(50):
+        off = footprint(plan[rim]) - MARGIN + EDGE
+        gx, gy = slope(footprint, plan[rim])
+        plan[rim] -= (off / np.maximum(np.hypot(gx, gy), 1e-9))[:, None] * np.column_stack([gx, gy])
+    shift = plan - X0[:, :2]
+    L = (C.T @ C).tocsr()
+    shift[inner] = splu(L[inner][:, inner].tocsc()).solve(-(L[inner][:, rim] @ shift[rim]))
+    plan = X0[:, :2] + shift
+    pull = np.ones(len(X0))
+    pull[rim] = 20.0
+    print(f"3. plan: the {len(rim)} nodes of the open edges were {100 * np.abs(footprint(X0[rim, :2]) - MARGIN + EDGE).mean():.0f} cm (mean, {100 * np.abs(footprint(X0[rim, :2]) - MARGIN + EDGE).max():.0f} cm at most) "
+          f"off the edge of the stones in the published plan; corrected plan: inner nodes shifted {100 * np.linalg.norm(shift[inner], axis=1).mean():.0f} cm on average")
+
     P = np.zeros((len(free), 3))
     P[:, 2] = load[free]
     q0 = np.array(form.edges_attribute("q", keys=edges))
@@ -282,7 +304,7 @@ for number, settings in enumerate(SOLUTIONS, 1):
         q = np.exp(u)
         X, _ = network(q)
         out, _, middle = band(X)
-        return np.concatenate([X[:, 2] - middle, BAND * out, FOOT * np.maximum(footprint(X[:, :2]), 0.0), PLAN * (X[:, :2] - X0[free, :2]).ravel(), REG * weight * (u - u0), 10 * thrust(q, X)]), X
+        return np.concatenate([X[:, 2] - middle, BAND * out, FOOT * np.maximum(footprint(X[:, :2]), 0.0), PLAN * (pull[free, None] * (X[:, :2] - plan[free])).ravel(), REG * weight * (u - u0), 10 * thrust(q, X)]), X
 
     def jacobian(u, X):
         q = np.exp(u)
@@ -298,7 +320,7 @@ for number, settings in enumerate(SOLUTIONS, 1):
         dT = [(TD * q * (C @ XX[:, d])) + (TD * q) @ (Ci @ dX[d]) for d in range(2)]
         fx, fy = slope(footprint, X[:, :2])
         away = (footprint(X[:, :2]) > 0)[:, None]
-        return np.vstack([dz, BAND * outside[:, None] * dz, FOOT * away * (fx[:, None] * dX[0] + fy[:, None] * dX[1]), PLAN * np.stack([dX[0], dX[1]], 1).reshape(-1, len(q)), REG * np.diag(weight), 10 * np.array(dT)])
+        return np.vstack([dz, BAND * outside[:, None] * dz, FOOT * away * (fx[:, None] * dX[0] + fy[:, None] * dX[1]), PLAN * np.stack([pull[free, None] * dX[0], pull[free, None] * dX[1]], 1).reshape(-1, len(q)), REG * np.diag(weight), 10 * np.array(dT)])
 
     # 3. best fit: the best single scale of the published q first, then damped Gauss-Newton on u = log q
     scales = np.logspace(-1, 1, 41)
@@ -340,10 +362,11 @@ for number, settings in enumerate(SOLUTIONS, 1):
     hit[fixed] = False
     inside = (xyz[:, 2] >= zb) & (xyz[:, 2] <= zt)        # a node beside the stones in plan is not inside
     deviation = (xyz[:, 2] - (zb + zt) / 2)[hit]
-    move = np.linalg.norm(xyz[free, :2] - X0[free, :2], axis=1)
+    move = np.linalg.norm(xyz[free, :2] - plan[free], axis=1)
+    edge = footprint(xyz[rim, :2]) - MARGIN
     change = np.abs(np.log(q / np.exp(u0)))
     print(f"3. best fit: network - stone middle {100 * np.sqrt(np.mean(deviation**2)):.1f} cm rms, "
-          f"{inside[free].sum()} of {len(free)} nodes inside the stones, plan moved {100 * move.mean():.0f} cm mean, {100 * move.max():.0f} cm max, "
+          f"{inside[free].sum()} of {len(free)} nodes inside the stones, {100 * move.mean():.0f} cm mean ({100 * move.max():.0f} cm max) off the corrected plan, open edges {-100 * edge.mean():.0f} cm (mean, {-100 * edge.max():.0f} - {-100 * edge.min():.0f} cm) inside the edge of the stones, "
           f"force densities off the published x {scale0:.2f} by {100 * (np.exp(np.median(change)) - 1):.0f} % median")
 
     f_k_i = force.vertex_index()
