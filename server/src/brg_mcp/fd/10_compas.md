@@ -24,4 +24,5 @@
 ## BRG prototypes
 
 - `mcp_brg_fd_compas_hilo_roof`: HiLo roof cable net
+- `mcp_brg_fd_compas_hilo_pattern`: HiLo pattern, from five patches to the full net
 - `mcp_brg_fd_compas_knitcandela`: KnitCandela cable net
