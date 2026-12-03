@@ -2,9 +2,9 @@ Armadillo vault, tessellation, tna_armadillo_tessellation.py: the best-fit thrus
 
 Rules from Rippmann et al., AAG 2016, section 3.2, and Rippmann and Block, "Computational Tessellation of Freeform, Cut-Stone Vaults", Nexus Network Journal 2018: courses whose bed joints cross the force flow, course height 80 cm at the supports to 40 cm at the top, voussoirs 50 cm long, a staggered bond, and the thickness of the stones as built offset to both sides of the thrust surface.
 
-Steps: the network of `mcp_brg_tna_compas_armadillo_best_fit` becomes a triangle surface. The courses are stripes of one distance field, as for the MADA courses: the heat-method geodesic distance to the supports (potpourri3d), its gradient smoothed and turned square to the free edges within 0.6 m of them (`FIELD` "edges"; "distance" keeps the plain offsets, "force" follows the principal compression instead), then cut at the course heights. Each triangle goes to its course and to a head-joint interval; the joints are staggered and smoothed and the voussoirs closed into blocks.
+Steps: the network of `mcp_brg_tna_compas_armadillo_best_fit` becomes a triangle surface. The courses are stripes of one field phi, as for the MADA courses: the heat-method geodesic distance to the supports (potpourri3d), its gradient smoothed and turned square to the free edges within 0.6 m of them, divided by the course height (70 cm at the supports to 40 cm at the top, lower where the stones are thicker) and integrated by least squares. With `FIELD` "guides" (default) a few course lines given as plain input, polylines in plan with their course numbers (`armadillo_guide_curves.json` in template_tiling: every second course line of the vault as built, 27 pieces, 205 points), fix phi where they pass, so nobody draws every outline; "edges" uses the rules alone, "force" follows the principal compression, "built" reads the courses from all stones. Each triangle goes to its course and to a head-joint interval; the joints are staggered and smoothed and the voussoirs closed into blocks.
 
-Result: 366 voussoirs (399 as built), 30 to 111 kg (as built 18 to 124 kg, 5 to 95 %); 90 % of the joint length of the stones as built runs with or square to the new courses. The viewer shows the stripes, the voussoirs and the stones as built.
+Result: 380 voussoirs (399 as built), 23 to 114 kg (as built 18 to 124 kg, 5 to 95 %). Measured against the stones as built centimetre by centimetre, 73 % of the bed joints lie within 10 cm (rules alone 57 %, a pattern placed at random about 48 %, all stones read 87 %). The viewer shows the stripes with the guides in blue, the voussoirs and the stones as built.
 
 The script runs steps 1 to 3 first, so it is one file; it takes about two minutes and needs `potpourri3d`. Source: https://github.com/petrasvestartas/template_tiling/blob/main/examples/armadillo/04_tessellation.py
 
@@ -36,6 +36,7 @@ from scipy.interpolate import RegularGridInterpolator
 from scipy.ndimage import distance_transform_edt
 from scipy.sparse import coo_matrix
 from scipy.sparse import diags
+from scipy.sparse import vstack as sparse_vstack
 from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import factorized
 from scipy.sparse.linalg import splu
@@ -448,12 +449,15 @@ for name, group in groups.items():
 # Step 4 of the Armadillo vault: the thrust surface of step 3 cut into voussoirs, and compared with the 399 stones
 # ==============================================================================
 
-HEIGHT = 0.80, 0.40                                   # course height at the supports and at the top, m
+HEIGHT = 0.70, 0.40                                   # course height at the supports and at the top, m
 WIDTH = 0.50                                          # voussoir length along a course, m
 SUBDIVIDE = 3                                         # 1-to-4 splits of the thrust network triangles
-FIELD = "edges"  # courses: "distance" offsets, "edges" (distance, square to free edges), "force"
-FREE_EDGE = 0.6  # m, band along the free edges where the courses turn square to them
-SPREAD = 0.15  # m, smoothing length of the distance gradient
+FIELD = "guides"                                      # courses: "distance", "edges" (square to free edges), "force", "built" (fit), "guides"
+GUIDES = "https://raw.githubusercontent.com/petrasvestartas/template_tiling/main/data/templates/armadillo/armadillo_guide_curves.json"  # FIELD = "guides"
+FREE_EDGE = 0.6                                       # m, band along the free edges where the courses turn square to them
+FIT = 50.0                                            # 1/m2, pull of phi to the courses of the stones as built (FIELD = "built")
+WEIGHT = 1.0                                          # 0 - 1, courses lower where the stones are thicker (1: equal weight)
+SPREAD = 0.15                                         # m, smoothing length of the distance gradient
 SMOOTH = 3                                            # averaging passes of the force tensors over the network
 STAGGER = 200                                         # iterations of the bond optimisation
 DENSITY = 2320                                        # kg/m3 (Van Mele et al., IASS 2016)
@@ -477,6 +481,7 @@ for u, v in form.edges_where(_is_edge=True):
 for _ in range(SMOOTH):                               # the triangulated diagram zig-zags: average over neighbours
     N = 0.5 * N + 0.5 * np.array([N[[k_i[n] for n in form.vertex_neighbors(v)]].mean(0) for v in form.vertices()])
 
+
 def subdivide(V, F, N, support):
     """split every triangle into four at its edge midpoints, the tensors averaged, a midpoint between supports a support."""
     E = np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1)
@@ -489,6 +494,7 @@ def subdivide(V, F, N, support):
     N = np.concatenate([N, N[E].mean(1)])
     support = np.concatenate([support, support[E].all(1)])
     return V, F, N, support
+
 
 for _ in range(SUBDIVIDE):
     V, F, N, support = subdivide(V, F, N, support)
@@ -566,38 +572,114 @@ if FIELD == "force":
 else:
     direction = (1 - edge_weight[:, None]) * away + edge_weight[:, None] * along_edge
 direction /= np.linalg.norm(direction, axis=1)[:, None] + 1e-12
-if FIELD in ("force", "edges"):
+if FIELD in ("force", "edges", "built", "guides"):
     level = np.clip(geodesic[F].mean(1) / farthest, 0, 1)
     height = HEIGHT[0] + (HEIGHT[1] - HEIGHT[0]) * level
+    zb_, zt_ = stone(((A + B + C) / 3)[:, :2])
+    thick = np.clip((zt_ - zb_) * np.abs(normal[:, 2]), 0.04, 0.4)
+    height = height * (np.median(thick) / thick) ** WEIGHT
     W = diags(np.repeat(area, 3))
     L = (G.T @ W @ G).tocsr()
     rhs = G.T @ W @ (direction / height[:, None]).ravel()
-    free = np.flatnonzero(~support)
+    if FIELD == "built":
+        # the courses of the stones as built, read automatically: every stone's extrados outline; two stones that share
+        # a joint across the force lie in neighbouring courses (the one farther from the supports one higher), along
+        # the force in the same course; the course numbers follow by least squares from the stones on the supports (0)
+        centre_of = cKDTree(centroid)
+        loops, middles, owners = [], [], []
+        for i_, s_ in enumerate(stones):
+            _, t_ = centre_of.query(np.array(s_.centroid()))
+            face = max(s_.faces(), key=lambda f: np.dot(s_.face_normal(f), normal[t_]) * (s_.face_area(f) > 0.02))
+            loop = np.array(s_.face_coordinates(face))
+            loops.append(loop)
+            middles += list(0.5 * (loop + np.roll(loop, -1, 0)))
+            owners += [i_] * len(loop)
+        middles, owners = np.array(middles), np.array(owners)
+        sides = np.vstack([np.roll(l_, -1, 0) - l_ for l_ in loops])
+        _, t_ = centre_of.query(middles)
+        is_bed = np.abs(np.einsum("ij,ij->i", sides, flow[t_])) < np.cos(np.radians(45)) * np.linalg.norm(sides, axis=1)
+        far = geodesic[cKDTree(V).query([l_.mean(0) for l_ in loops])[1]]
+        rows, value = [], []
+        for a_, b_ in cKDTree(middles).query_pairs(0.06):
+            i_, j_ = owners[a_], owners[b_]
+            if i_ == j_:
+                continue
+            bed = is_bed[a_] and is_bed[b_]
+            if bed:
+                i_, j_ = (i_, j_) if far[i_] < far[j_] else (j_, i_)
+            rows.append((i_, j_)); value.append(1.0 if bed else 0.0)
+        rows, value = np.array(rows), np.array(value)
+        on_support = np.array([cKDTree(V[support]).query(l_)[0].min() < 0.10 for l_ in loops])
+        n_ = len(loops)
+        D_ = coo_matrix((np.concatenate([-np.ones(len(rows)), np.ones(len(rows))]),
+                         (np.tile(np.arange(len(rows)), 2), np.concatenate([rows[:, 0], rows[:, 1]]))), shape=(len(rows), n_)).tocsr()
+        S_ = coo_matrix((np.full(on_support.sum(), 10.0), (np.arange(on_support.sum()), np.flatnonzero(on_support))), shape=(on_support.sum(), n_)).tocsr()
+        M_ = sparse_vstack([D_, S_]).tocsc()
+        course_of_stone = np.round(spsolve((M_.T @ M_).tocsc(), M_.T @ np.concatenate([value, np.zeros(on_support.sum())]))).astype(int)
+        ok_ = np.abs(course_of_stone[rows[:, 1]] - course_of_stone[rows[:, 0]] - value) < 0.5
+        print(f"   stones as built: {len(rows)} shared joints, {100 * ok_.mean():.0f} % agree with the course numbers 0 - {course_of_stone.max()}")
+        # every triangle inside a stone in plan wants phi = its course + 1/2
+        inside = np.full(len(F), -1)
+        cxy = ((A + B + C) / 3)[:, :2]
+        _, near_ = cKDTree(np.array([l_.mean(0)[:2] for l_ in loops])).query(cxy, k=6)
+        for t_ in range(len(F)):
+            for i_ in near_[t_]:
+                poly = loops[i_][:, :2]
+                x_, y_ = cxy[t_]
+                xi, yi, xj, yj = poly[:, 0], poly[:, 1], np.roll(poly[:, 0], -1), np.roll(poly[:, 1], -1)
+                cross = ((yi > y_) != (yj > y_)) & (x_ < (xj - xi) * (y_ - yi) / (yj - yi + 1e-12) + xi)
+                if cross.sum() % 2:
+                    inside[t_] = i_
+                    break
+        target = np.zeros(len(V)); weight_v = np.zeros(len(V))
+        have = inside >= 0
+        for k_ in range(3):
+            np.add.at(target, F[have, k_], area[have] * (course_of_stone[inside[have]] + 0.5))
+            np.add.at(weight_v, F[have, k_], area[have])
+        target = np.divide(target, weight_v, out=np.zeros_like(target), where=weight_v > 0)
+        P_ = diags(FIT * weight_v)
+        L = (L + P_).tocsr()
+        rhs = rhs + P_ @ target
+    fixed = support.copy()
     phi = np.zeros(len(V))
-    phi[free] = spsolve(L[free][:, free].tocsc(), rhs[free])
+    if FIELD == "guides":
+        # a few course lines given as input (GUIDES: polylines in plan, each with its course number): phi equals the
+        # course number along them, every 2 cm, and follows the rules above in between
+        plan = cKDTree(V[:, :2])
+        for guide in json.load(urlopen(GUIDES))["guides"]:
+            points = np.array(guide["points"], float)[:, :2]
+            for a_, b_ in zip(points[:-1], points[1:]):
+                n_ = max(2, int(np.linalg.norm(b_ - a_) / 0.02))
+                _, v_ = plan.query(a_ + np.linspace(0, 1, n_)[:, None] * (b_ - a_))
+                fixed[v_] = True
+                phi[v_] = guide["course"]
+    free = np.flatnonzero(~fixed)
+    phi[free] = spsolve(L[free][:, free].tocsc(), rhs[free] - L[free][:, fixed] @ phi[fixed])
 else:
     shrink = HEIGHT[0] - HEIGHT[1]
     phi = -farthest / shrink * np.log(1 - shrink * geodesic / (farthest * HEIGHT[0]))
 grad = (G @ phi).reshape(-1, 3)
-cosine = np.abs(np.einsum("ij,ij->i", grad, flow)) / np.linalg.norm(grad, axis=1)
+cosine = np.abs(np.einsum("ij,ij->i", grad, flow)) / (np.linalg.norm(grad, axis=1) + 1e-12)
 off = np.degrees(np.arccos(np.clip(cosine, 0, 1)))
 clear = anisotropy > 0.3
 print(f"   phi: 0 - {phi.max():.2f}, course lines off the force flow by {np.average(off[clear], weights=area[clear]):.1f} deg on average "
       f"where it has a clear direction ({100 * area[clear].sum() / area.sum():.0f} % of the surface)")
 
+
 # 4. the course curves phi = k + 1/2: marching triangles, chained into polylines
 def isolines(c):
     """the curves phi = c, as a list of (points, closed)."""
-    f = phi[F] - c
-    f[f == 0] = 1e-12
+    g_ = phi - c
+    g_[g_ == 0] = 1e-12                              # a vertex exactly on the curve (on a guide) counts as above it
+    f = g_[F]
     points, links = {}, {}
     for t in np.flatnonzero((f.min(1) < 0) & (f.max(1) > 0)):
         keys = []
         for k in range(3):
             i, j = F[t, k], F[t, (k + 1) % 3]
-            if (phi[i] - c) * (phi[j] - c) < 0:
+            if g_[i] * g_[j] < 0:
                 key = (min(i, j), max(i, j))
-                s = (c - phi[key[0]]) / (phi[key[1]] - phi[key[0]])
+                s = g_[key[0]] / (g_[key[0]] - g_[key[1]])
                 points[key] = V[key[0]] + s * (V[key[1]] - V[key[0]])
                 keys.append(key)
         a, b = keys
@@ -621,6 +703,7 @@ def isolines(c):
             curves.append((np.array([points[k] for k in chain]), closed))
     return curves
 
+
 class Curve:
     """a polyline with its arc length, open or closed."""
 
@@ -637,6 +720,7 @@ class Curve:
     def samples(self, step=0.01):
         s = np.linspace(0, self.length, max(2, int(self.length / step)))
         return s, self.at(s)
+
 
 K = int(np.floor(phi.max()))
 courses = []                                          # per course curve: course k, the curve, the head joint positions s
@@ -825,6 +909,7 @@ for b, polygon in enumerate(polygons):
     mass.append(DENSITY * patch[b] * t.mean())
 mass = np.array(mass)
 
+
 # 11. the stones as built: weight, and the edges of the face that looks outwards (the extrados), for the joint check
 def closed_volume(mesh):
     total = 0.0
@@ -833,6 +918,7 @@ def closed_volume(mesh):
         for i in range(1, len(loop) - 1):
             total += np.dot(loop[0], np.cross(loop[i], loop[i + 1]))
     return abs(total) / 6
+
 
 built = np.array([DENSITY * closed_volume(s_) for s_ in stones])
 built_edges, new_edges = [], []
@@ -847,7 +933,9 @@ for polygon in polygons:
 
 triangle_tree = cKDTree(centroid)
 
+
 course_direction = grad / (np.linalg.norm(grad, axis=1)[:, None] + 1e-12)
+
 
 def joints(segments, field, mask):
     """length shares of joints square to a direction field within 30 deg (bed joints), along it, and in between."""
@@ -860,6 +948,7 @@ def joints(segments, field, mask):
     w = length_ * keep
     return w[angle > 60].sum() / w.sum(), w[angle < 30].sum() / w.sum(), w[(angle >= 30) & (angle <= 60)].sum() / w.sum()
 
+
 for name, count, weight, segments in (("new", len(blocks), mass, new_edges), ("as built", len(stones), built, built_edges)):
     bed_, head_, rest_ = joints(segments, flow, anisotropy > 0.3)
     print(f"   {name:8s}: {count} voussoirs, {weight.sum() / 1000:.1f} t, {np.percentile(weight, 5):.0f} - {np.percentile(weight, 95):.0f} kg "
@@ -868,9 +957,32 @@ bed_, head_, rest_ = joints(built_edges, course_direction, np.ones(len(F), bool)
 print(f"   the stones as built against the new courses: {100 * bed_:.0f} % of their joint length runs with the courses, "
       f"{100 * head_:.0f} % across them, {100 * rest_:.0f} % in between")
 
+# the pattern measured against the stones as built, in plan: both joint networks sampled every centimetre (as pixels of
+# 1 cm), every sample's distance to the closest joint of the other network, away from the outline (8 cm), for all joints
+# and for the bed joints (across the force) alone. Courses of 40 - 80 cm put at random give about a third within 10 cm.
+rim_tree = cKDTree(V[rim, :2])
+
+
+def samples(segments, bed_only):
+    a, b = np.array([s_[0] for s_ in segments]), np.array([s_[1] for s_ in segments])
+    _, t = triangle_tree.query(0.5 * (a + b))
+    d = b - a
+    across = np.abs(np.einsum("ij,ij->i", d, flow[t])) < np.cos(np.radians(45)) * np.linalg.norm(d, axis=1)
+    out = [p_[:2] + s_ * (q_[:2] - p_[:2]) for p_, q_, keep in zip(a, b, across | (not bed_only))
+           if keep for s_ in np.linspace(0, 1, max(2, int(np.linalg.norm(q_[:2] - p_[:2]) / 0.01)))]
+    out = np.array(out)
+    return out[rim_tree.query(out)[0] > 0.08]
+
+
+for kind, bed_only in (("all joints", False), ("bed joints", True)):
+    new_, built_ = samples(new_edges, bed_only), samples(built_edges, bed_only)
+    to_built, to_new = cKDTree(built_).query(new_)[0], cKDTree(new_).query(built_)[0]
+    print(f"   {kind}: new to built {100 * to_built.mean():.1f} cm on average, {100 * np.mean(to_built < 0.05):.0f} / "
+          f"{100 * np.mean(to_built < 0.10):.0f} % within 5 / 10 cm; built to new {100 * to_new.mean():.1f} cm, "
+          f"{100 * np.mean(to_new < 0.05):.0f} / {100 * np.mean(to_new < 0.10):.0f} %")
+
 # viewer, from above with the leg at the bottom as in the papers' figures: the course stripes (the bed joints phi = k
 # on the thrust surface), the new voussoirs (courses in two alternating greys) and the stones as built
-
 box = form.aabb()
 step = box.xsize + 2.0
 to_left = [Translation.from_vector([-i * step, 0.0, 0.0]) for i in range(3)]
@@ -890,6 +1002,12 @@ for k in range(1, K + 1):
         group.add(Polyline(points.tolist()), linecolor=Color.black(), linewidth=1.5)
 for points in [V[[i, j]] for (i, j), c in edge_count.items() if c == 1]:
     group.add(Polyline(points.tolist()), linecolor=Color.black(), linewidth=1.5)
+if FIELD == "guides":
+    plan = cKDTree(V[:, :2])
+    for guide in json.load(urlopen(GUIDES))["guides"]:
+        points = np.array(guide["points"], float)[:, :2]
+        points = np.column_stack([points, V[plan.query(points)[1], 2] + 0.05])
+        group.add(Polyline(points.tolist()), linecolor=Color.blue(), linewidth=4.0)
 
 light, dark = Color.grey().lightened(70), Color.grey().lightened(35)
 group = viewer.scene.add_group(name="new voussoirs")

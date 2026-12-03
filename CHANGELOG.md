@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+* `tna_compas_armadillo_tessellation`: courses through a few guide curves given as plain input (`FIELD = "guides"`), measured against the stones as built.
+
 ### Removed
 
 ## [0.1.3] 2026-11-20
