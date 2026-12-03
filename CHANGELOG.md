@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 * TNA examples of the Armadillo vault on its 399 as-built stones (compas_dem): `tna_compas_armadillo_as_built_stones`, `tna_compas_armadillo_best_fit`, `tna_compas_armadillo_tessellation` and `tna_compas_armadillo_best_fit_fixed_form`, each one file that runs the earlier steps.
+* TNA examples `mcp_brg_tna_compas_striatus_bridge` (the Striatus deck as built, form found with compas_tna) and `mcp_brg_tna_compas_striatus_skeleton` (the form diagram from a spine graph with compas_skeleton, then TNA).
 
 ### Changed
 

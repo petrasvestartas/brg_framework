@@ -41,7 +41,7 @@ def test_tna_lists_its_pages_and_examples():
     assert all("mcp_brg_{}".format(name) in text for name in COMMANDS if COMMANDS[name].parent.name == "tna" and name != "tna")
     examples = [name for name in COMMANDS if name.startswith("tna_compas_")]
     compas_text = ask(lambda client: client.call_tool("command", {"name": "mcp_brg_tna_compas"})).content[0].text
-    assert len(examples) == 16 and all("mcp_brg_{}".format(name) in compas_text for name in examples)
+    assert len(examples) == 18 and all("mcp_brg_{}".format(name) in compas_text for name in examples)
 
 
 @pytest.mark.parametrize("name", ["fd_exercises", "fd_extensions"])
