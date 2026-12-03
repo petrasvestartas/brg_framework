@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-* `tna_compas_armadillo_tessellation`: courses through a few guide curves given as plain input (`FIELD = "guides"`), measured against the stones as built.
+* `tna_compas_armadillo_tessellation`: the voussoirs reproduce the hand-drawn pattern of the stones as built (`FIELD = "built"`, default), or follow a few guide curves given as plain input (`"guides"`); joints measured against the stones.
 
 ### Removed
 
