@@ -22,3 +22,4 @@
 ## Built projects
 
 - `mcp_brg_tna_compas_mada_pavilion`: MADA pavilion
+- `mcp_brg_tna_compas_armadillo_vault`: Armadillo vault
