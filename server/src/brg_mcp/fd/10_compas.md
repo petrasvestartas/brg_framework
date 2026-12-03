@@ -20,3 +20,8 @@
 - `mcp_brg_fd_compas_compressive_arch`: Compressive arch supported
 - `mcp_brg_fd_compas_convertible_wave`: Convertible wave
 - `mcp_brg_fd_compas_curve_constraints`: Curve constraints
+
+## BRG prototypes
+
+- `mcp_brg_fd_compas_hilo_roof`: HiLo roof cable net
+- `mcp_brg_fd_compas_knitcandela`: KnitCandela cable net
