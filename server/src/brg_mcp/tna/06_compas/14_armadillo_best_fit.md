@@ -2,9 +2,9 @@ Armadillo vault, best fit, tna_armadillo_best_fit.py: the thrust network fitted 
 
 Data: as in `mcp_brg_tna_compas_armadillo_as_built_stones`: the published form diagram and force densities (Rippmann et al., AAG 2016, Fig. 5) and the 399 as-built stones of compas_dem (`data/armadillo.obj`, https://github.com/BlockResearchGroup/compas_dem/blob/main/data/armadillo.obj), read into a compas_dem `BlockModel` as in its example https://blockresearchgroup.github.io/compas_dem/latest/examples/dem_armadillo.html.
 
-Steps: the stones become two height fields (intrados, extrados) on an 8 cm grid. The unknowns are the force densities, q = exp(u), so every edge stays in compression. A damped Gauss-Newton loop, started from the best single scale of the published q, fits the network by the force density method: every node on the middle surface of the stones, a penalty within 10 % of the thickness of the intrados or the extrados (`BAND`), a weak pull to the published plan (`PLAN`), a pull of every force density to the published one times 0.89 (`REG`), stronger on the edges with a larger published force so the arches along the open edges and the fans at the supports keep their forces, and no horizontal thrust on the internal touchdown, so the force diagram closes around it. Then `vertical_from_q` gives the heights and the reactions, and the force diagram is placed from q, in kN.
+Steps: the stones become two height fields (intrados, extrados) on an 8 cm grid. The unknowns are the force densities, q = exp(u), so every edge stays in compression. A damped Gauss-Newton loop, started from the best single scale of the published q, fits the network by the force density method: every node on the middle surface of the stones, a penalty within 10 % of the thickness of the intrados or the extrados (`BAND`), a weak pull to the published plan (`PLAN`), a penalty for any node closer than 4 cm to the edge of the stones in plan (`FOOT`, `MARGIN`; the supports are first moved onto the bearing stones), a pull of every force density to the published one times 0.89 (`REG`), stronger on the edges with a larger published force so the arches along the open edges and the fans at the supports keep their forces, and no horizontal thrust on the internal touchdown, so the force diagram closes around it. Then `vertical_from_q` gives the heights and the reactions, and the force diagram is placed from q, in kN.
 
-Result: 4.3 cm RMS off the middle surface of the stones, 638 of 641 nodes inside them, the strongest tenth of the edges 12 % (median) off their published forces; form and force edges parallel (0.04 degrees). Vertical reactions A 42.9, B 61.5, C 56.9, D 61.2 kN (Van Mele et al., IASS 2016: 40.2, 45.5, 50.9, 53.7 kN), horizontal A 31, B 34, C 37, D 0 kN. A smaller `REG` fits the stones closer and moves the forces further from the published ones. The viewer shows, as in RhinoVAULT, the stones in grey, the fitted network as pipes whose section and colour follow the force (pale blue low, through green and yellow, to red high), and its force diagram turned half a turn so it reads like Fig. 5b of the paper.
+Result: 4.1 cm RMS off the middle surface of the stones, all 664 free nodes inside them, the plan moved 15 cm on average; form and force edges parallel (0.04 degrees). Vertical reactions A 42.5, B 61.3, C 56.7, D 62.0 kN (Van Mele et al., IASS 2016: 40.2, 45.5, 50.9, 53.7 kN), horizontal A 30, B 34, C 36, D 0 kN. A smaller `REG` fits the stones closer and moves the forces further from the published ones. The viewer shows, as in RhinoVAULT, the stones in grey, the fitted network as pipes whose section and colour follow the force (pale blue low, through green and yellow, to red high), and its force diagram, closed by the horizontal support reactions, turned half a turn and square to the camera so it reads like Fig. 5b of the paper.
 
 With the published form diagram held fixed the stones cannot be reached; see `mcp_brg_tna_compas_armadillo_best_fit_fixed_form`. The script runs steps 1 and 2 first, so it is one file. Source: https://github.com/petrasvestartas/template_tiling/blob/main/examples/armadillo/03_best_fit_tna.py
 
@@ -32,6 +32,8 @@ from compas_tna.equilibrium import vertical_from_zmax
 from compas_viewer import Viewer
 from scipy.interpolate import LinearNDInterpolator
 from scipy.interpolate import NearestNDInterpolator
+from scipy.interpolate import RegularGridInterpolator
+from scipy.ndimage import distance_transform_edt
 from scipy.sparse import diags
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
@@ -201,6 +203,8 @@ print(f"   published q: crown {crown:.2f} m, network - stone middle {deviation.m
 ITERATIONS = 50
 PLAN = 0.3  # weight of the pull to the published plan, against 1 for height
 BAND = 20.0  # weight of the penalty for a node outside the stones
+FOOT = 20.0  # weight of the penalty for a node beside the stones in plan
+MARGIN = 0.04  # m, every node at least this far inside the plan of the stones
 REG = 0.1  # weight of the pull of every log q to the published log q
 
 # 1. the stones as two height fields on a 8 cm plan grid: intrados and extrados, where there is one stone layer
@@ -209,6 +213,19 @@ grid = np.column_stack([x.ravel(), y.ravel()])
 low, high = np.concatenate([np.column_stack(ray(chunk)) for chunk in np.array_split(grid, 50)]).T
 ok = np.isfinite(low) & (high - low > 0.02) & (high - low < 0.4)
 fields = [(LinearNDInterpolator(grid[ok], values), NearestNDInterpolator(grid[ok], values)) for values in (low[ok], high[ok])]
+
+# the plan of the stones as a signed distance on the same grid: negative over the stones, positive beside them
+covered = (np.isfinite(low) & (high > low)).reshape(x.shape)
+signed = 0.08 * (distance_transform_edt(~covered) - distance_transform_edt(covered))
+beside = RegularGridInterpolator((y[:, 0], x[0]), signed, bounds_error=False, fill_value=None)
+
+def footprint(xy):
+    """distance of plan points to the edge of the stones plus the margin: positive where a node has to move in."""
+    return beside(xy[:, ::-1]) + MARGIN
+
+def slope(field, xy, h=0.02):
+    """gradient of a plan field by central differences."""
+    return (field(xy + [h, 0]) - field(xy - [h, 0])) / (2 * h), (field(xy + [0, h]) - field(xy - [0, h])) / (2 * h)
 
 def stone(xy):
     """intrados and extrados height at plan points, the nearest grid value outside the stones."""
@@ -227,6 +244,10 @@ fixed = [k_i[v] for v in form.vertices_where(is_support=True)]
 free = [i for i in range(form.number_of_vertices()) if i not in set(fixed)]
 Ci, Cf = C[:, free], C[:, fixed]
 X0 = np.array(form.vertices_attributes("xyz"))
+for _ in range(30):                                   # supports that sit beside the stones move onto them
+    off = np.maximum(footprint(X0[fixed, :2]), 0.0)
+    gx, gy = slope(footprint, X0[fixed, :2])
+    X0[fixed, :2] -= (off / np.maximum(np.hypot(gx, gy), 1e-9))[:, None] * np.column_stack([gx, gy])
 P = np.zeros((len(free), 3))
 P[:, 2] = load[free]
 q0 = np.array(form.edges_attribute("q", keys=edges))
@@ -258,7 +279,7 @@ def residual(u):
     q = np.exp(u)
     X, _ = network(q)
     out, _, middle = band(X)
-    return np.concatenate([X[:, 2] - middle, BAND * out, PLAN * (X[:, :2] - X0[free, :2]).ravel(), REG * weight * (u - u0), 10 * thrust(q, X)]), X
+    return np.concatenate([X[:, 2] - middle, BAND * out, FOOT * np.maximum(footprint(X[:, :2]), 0.0), PLAN * (X[:, :2] - X0[free, :2]).ravel(), REG * weight * (u - u0), 10 * thrust(q, X)]), X
 
 def jacobian(u, X):
     q = np.exp(u)
@@ -272,7 +293,9 @@ def jacobian(u, X):
     dz = dX[2] - gx[:, None] * dX[0] - gy[:, None] * dX[1]
     _, outside, _ = band(X)
     dT = [(TD * q * (C @ XX[:, d])) + (TD * q) @ (Ci @ dX[d]) for d in range(2)]
-    return np.vstack([dz, BAND * outside[:, None] * dz, PLAN * np.stack([dX[0], dX[1]], 1).reshape(-1, len(q)), REG * np.diag(weight), 10 * np.array(dT)])
+    fx, fy = slope(footprint, X[:, :2])
+    away = (footprint(X[:, :2]) > 0)[:, None]
+    return np.vstack([dz, BAND * outside[:, None] * dz, FOOT * away * (fx[:, None] * dX[0] + fy[:, None] * dX[1]), PLAN * np.stack([dX[0], dX[1]], 1).reshape(-1, len(q)), REG * np.diag(weight), 10 * np.array(dT)])
 
 # 3. best fit: the best single scale of the published q first, then damped Gauss-Newton on u = log q
 scales = np.logspace(-1, 1, 41)
@@ -301,6 +324,8 @@ q = np.exp(u)
 
 # 4. the fitted plan into the form diagram, vertical equilibrium with compas_tna, the force diagram placed from q
 vertices = list(form.vertices())
+for i in fixed:
+    form.vertex_attributes(vertices[i], "xy", X0[i, :2].tolist())
 for row, i in enumerate(free):
     form.vertex_attributes(vertices[i], "xy", X[row, :2].tolist())
 for edge, q_ in zip(edges, q):
@@ -310,12 +335,12 @@ xyz = np.array(form.vertices_attributes("xyz"))
 zb, zt = ray(xyz[:, :2])
 hit = np.isfinite(zb)
 hit[fixed] = False
-inside = (xyz[:, 2] >= zb) & (xyz[:, 2] <= zt)
+inside = (xyz[:, 2] >= zb) & (xyz[:, 2] <= zt)        # a node beside the stones in plan is not inside
 deviation = (xyz[:, 2] - (zb + zt) / 2)[hit]
 move = np.linalg.norm(xyz[free, :2] - X0[free, :2], axis=1)
 change = np.abs(np.log(q / np.exp(u0)))
 print(f"3. best fit: network - stone middle {100 * np.sqrt(np.mean(deviation**2)):.1f} cm rms, "
-      f"{inside[hit].sum()} of {hit.sum()} nodes inside the stones, plan moved {100 * move.mean():.0f} cm mean, {100 * move.max():.0f} cm max, "
+      f"{inside[free].sum()} of {len(free)} nodes inside the stones, plan moved {100 * move.mean():.0f} cm mean, {100 * move.max():.0f} cm max, "
       f"force densities off the published x {scale0:.2f} by {100 * (np.exp(np.median(change)) - 1):.0f} % median")
 
 f_k_i = force.vertex_index()
@@ -421,7 +446,7 @@ for n in range(LEVELS):
     color = rhinovault((n + 0.5) / LEVELS)
     members = [(edge, force_edge, i) for edge, force_edge, i, b in zip(edges, force_edges, level, band) if b == n]
     if members:
-        network.add(pipes([form.edge_coordinates(edge) for edge, _, _ in members], [max(0.012, 0.10 * i) for _, _, i in members]), facecolor=color, show_lines=False)
+        network.add(pipes([form.edge_coordinates(edge) for edge, _, _ in members], [max(0.010, 0.05 * i) for _, _, i in members]), facecolor=color, show_lines=False)
     for _, force_edge, _ in members:
         diagram.add(Line(*dual.edge_coordinates(force_edge)), linecolor=color.darkened(15), linewidth=2)
 for a, b in reactions:
