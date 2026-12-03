@@ -1,18 +1,19 @@
 Armadillo vault, tessellation, tna_armadillo_tessellation.py: the best-fit thrust surface of the Armadillo vault cut into staggered voussoirs whose bed joints cross the force flow, next to the 399 stones as built.
 
-Rules from Rippmann et al., AAG 2016, section 3.2, and Rippmann and Block, "Computational Tessellation of Freeform, Cut-Stone Vaults", Nexus Network Journal 2018: courses whose bed joints are square to the force flow, course height 80 cm at the supports to 40 cm at the top, voussoirs 50 cm long, head joints along the force, a staggered bond (whole and half voussoirs alternate at open edges, then every head joint moves halfway between those of the courses above and below), and the thickness of the stones as built, offset to both sides of the thrust surface.
+Rules from Rippmann et al., AAG 2016, section 3.2, and Rippmann and Block, "Computational Tessellation of Freeform, Cut-Stone Vaults", Nexus Network Journal 2018: courses whose bed joints cross the force flow, course height 80 cm at the supports to 40 cm at the top, voussoirs 50 cm long, a staggered bond, and the thickness of the stones as built offset to both sides of the thrust surface.
 
-Steps: the network of `mcp_brg_tna_compas_armadillo_best_fit` becomes a triangle surface with a membrane force tensor at every node. The courses are level sets of one field phi, 0 on the supports, whose gradient is fitted to the principal compression direction over the course height (the distance to the supports where the stress has no clear direction). Each triangle goes to its course and to a head-joint interval; the joints are smoothed and the voussoirs closed into blocks.
+Steps: the network of `mcp_brg_tna_compas_armadillo_best_fit` becomes a triangle surface. The courses are stripes of one distance field, as for the MADA courses: the heat-method geodesic distance to the supports (potpourri3d), its gradient smoothed and turned square to the free edges within 0.6 m of them (`FIELD` "edges"; "distance" keeps the plain offsets, "force" follows the principal compression instead), then cut at the course heights. Each triangle goes to its course and to a head-joint interval; the joints are staggered and smoothed and the voussoirs closed into blocks.
 
-Result: 392 voussoirs (399 as built), 28 to 99 kg (as built 18 to 124 kg, 5 to 95 %), joint length 41 % across the force, 49 % along it, 10 % in between (as built 43, 52, 5 %). The ridge between leg A and the centre is the weakest area: there the as-built pattern was drawn by hand. The viewer shows the new voussoirs, courses in two greys, beside the stones as built.
+Result: 366 voussoirs (399 as built), 30 to 111 kg (as built 18 to 124 kg, 5 to 95 %); 90 % of the joint length of the stones as built runs with or square to the new courses. The viewer shows the stripes, the voussoirs and the stones as built.
 
-The script runs steps 1 to 3 first, so it is one file; it takes about one and a half minutes. Source: https://github.com/petrasvestartas/template_tiling/blob/main/examples/armadillo/04_tessellation.py
+The script runs steps 1 to 3 first, so it is one file; it takes about two minutes and needs `potpourri3d`. Source: https://github.com/petrasvestartas/template_tiling/blob/main/examples/armadillo/04_tessellation.py
 
-Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_dem 0.6.0`, `compas_viewer 2.0.2`, `scipy 1.18.1`.
+Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_dem 0.6.0`, `compas_viewer 2.0.2`, `scipy 1.18.1`, `potpourri3d 1.4.0`.
 
 ```python
 import json
 import numpy as np
+import potpourri3d as pp3d
 from compas.colors import Color
 from compas.datastructures import Mesh
 from compas.files import OBJ
@@ -36,7 +37,7 @@ from scipy.ndimage import distance_transform_edt
 from scipy.sparse import coo_matrix
 from scipy.sparse import diags
 from scipy.sparse.csgraph import connected_components
-from scipy.sparse.csgraph import dijkstra
+from scipy.sparse.linalg import factorized
 from scipy.sparse.linalg import splu
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
@@ -450,6 +451,9 @@ for name, group in groups.items():
 HEIGHT = 0.80, 0.40                                   # course height at the supports and at the top, m
 WIDTH = 0.50                                          # voussoir length along a course, m
 SUBDIVIDE = 3                                         # 1-to-4 splits of the thrust network triangles
+FIELD = "edges"  # courses: "distance" offsets, "edges" (distance, square to free edges), "force"
+FREE_EDGE = 0.6  # m, band along the free edges where the courses turn square to them
+SPREAD = 0.15  # m, smoothing length of the distance gradient
 SMOOTH = 3                                            # averaging passes of the force tensors over the network
 STAGGER = 200                                         # iterations of the bond optimisation
 DENSITY = 2320                                        # kg/m3 (Van Mele et al., IASS 2016)
@@ -517,25 +521,63 @@ for k in range(3):
         data.append(g[:, d])
 G = coo_matrix((np.concatenate(data), (np.concatenate(rows), np.concatenate(cols))), shape=(3 * len(F), len(V))).tocsr()
 
-# 3. phi: 0 on the supports, gradient = force direction / course height, least squares (a Poisson equation)
-E = np.unique(np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0)
-length = np.linalg.norm(V[E[:, 0]] - V[E[:, 1]], axis=1)
-graph = coo_matrix((length, (E[:, 0], E[:, 1])), shape=(len(V), len(V)))
-distance = dijkstra(graph, directed=False, indices=np.flatnonzero(support), min_only=True)
-away = (G @ distance).reshape(-1, 3)
+# 3. the distance to the supports on the surface: the heat method (Crane, Weischedel and Wardetzky 2013, geometry-central
+# through potpourri3d), as for the MADA courses in tools/tiling/mada/signed_distance.py; its gradient, smoothed by a
+# short vector diffusion (mass + l^2 cotan Laplacian) and set to unit length, points away from the nearest support
+geodesic = pp3d.MeshHeatMethodDistanceSolver(V, F).compute_distance_multisource(np.flatnonzero(support))
+mass = pp3d.vertex_areas(V, F)
+diffuse = factorized((diags(mass) + SPREAD**2 * pp3d.cotan_laplacian(V, F)).tocsc())
+raw = (G @ geodesic).reshape(-1, 3)
+at_vertex = np.zeros_like(V)
+for k in range(3):
+    np.add.at(at_vertex, F[:, k], raw * area[:, None] / 3)
+at_vertex = np.column_stack([diffuse(at_vertex[:, d]) for d in range(3)])
+away = at_vertex[F].mean(1)
+away -= np.einsum("ij,ij->i", away, normal)[:, None] * normal
 away /= np.linalg.norm(away, axis=1)[:, None] + 1e-12
 flow *= np.sign(np.einsum("ij,ij->i", flow, away))[:, None] + (np.einsum("ij,ij->i", flow, away) == 0)[:, None]
-direction = anisotropy[:, None] * flow + (1 - anisotropy[:, None]) * away
-direction /= np.linalg.norm(direction, axis=1)[:, None]
+
+# the free edges (the edge arches and the openings): the force runs along them, so a course must meet them square.
+# Near a free edge (a band of FREE_EDGE metres, from a second heat-method distance) the distance gradient is turned along it.
+edge_count = {}
+for f_ in F:
+    for k in range(3):
+        key = (min(f_[k], f_[(k + 1) % 3]), max(f_[k], f_[(k + 1) % 3]))
+        edge_count[key] = edge_count.get(key, 0) + 1
+rim = np.zeros(len(V), bool)
+rim[[i for key, c in edge_count.items() if c == 1 for i in key]] = True
+to_edge = pp3d.MeshHeatMethodDistanceSolver(V, F).compute_distance_multisource(np.flatnonzero(rim & ~support))
+across = (G @ to_edge).reshape(-1, 3)
+across -= np.einsum("ij,ij->i", across, normal)[:, None] * normal
+across /= np.linalg.norm(across, axis=1)[:, None] + 1e-12
+along_edge = away - np.einsum("ij,ij->i", away, across)[:, None] * across
+along_edge /= np.linalg.norm(along_edge, axis=1)[:, None] + 1e-12
+edge_weight = np.exp(-((to_edge[F].mean(1) / FREE_EDGE) ** 2))
+
+# phi, the course number: 0 on the supports, one course per course height. With FIELD = "distance" (the striping of the
+# built vault, DETAIL 2016 Fig. 10b) the courses are offsets of the supports: phi is the geodesic distance counted in
+# course heights, h = 80 cm at a support shrinking linearly to 40 cm at the farthest point (the top), so
+# phi = integral of 1 / h. With FIELD = "force" phi is fitted by least squares (a Poisson equation) to the principal
+# compression of the network over h where it has a clear direction, to the distance gradient elsewhere.
 centroid = (A + B + C) / 3
-level = (centroid[:, 2] - V[support, 2].mean()) / (V[:, 2].max() - V[support, 2].mean())
-height = HEIGHT[0] + (HEIGHT[1] - HEIGHT[0]) * np.clip(level, 0, 1)
-W = diags(np.repeat(area, 3))
-L = (G.T @ W @ G).tocsr()
-rhs = G.T @ W @ (direction / height[:, None]).ravel()
-free = np.flatnonzero(~support)
-phi = np.zeros(len(V))
-phi[free] = spsolve(L[free][:, free].tocsc(), rhs[free])
+farthest = geodesic.max()
+if FIELD == "force":
+    direction = anisotropy[:, None] * flow + (1 - anisotropy[:, None]) * away
+else:
+    direction = (1 - edge_weight[:, None]) * away + edge_weight[:, None] * along_edge
+direction /= np.linalg.norm(direction, axis=1)[:, None] + 1e-12
+if FIELD in ("force", "edges"):
+    level = np.clip(geodesic[F].mean(1) / farthest, 0, 1)
+    height = HEIGHT[0] + (HEIGHT[1] - HEIGHT[0]) * level
+    W = diags(np.repeat(area, 3))
+    L = (G.T @ W @ G).tocsr()
+    rhs = G.T @ W @ (direction / height[:, None]).ravel()
+    free = np.flatnonzero(~support)
+    phi = np.zeros(len(V))
+    phi[free] = spsolve(L[free][:, free].tocsc(), rhs[free])
+else:
+    shrink = HEIGHT[0] - HEIGHT[1]
+    phi = -farthest / shrink * np.log(1 - shrink * geodesic / (farthest * HEIGHT[0]))
 grad = (G @ phi).reshape(-1, 3)
 cosine = np.abs(np.einsum("ij,ij->i", grad, flow)) / np.linalg.norm(grad, axis=1)
 off = np.degrees(np.arccos(np.clip(cosine, 0, 1)))
@@ -805,45 +847,62 @@ for polygon in polygons:
 
 triangle_tree = cKDTree(centroid)
 
-def joints(segments):
-    """length shares of bed joints (square to the force within 30 deg), head joints (along it), and the rest."""
+course_direction = grad / (np.linalg.norm(grad, axis=1)[:, None] + 1e-12)
+
+def joints(segments, field, mask):
+    """length shares of joints square to a direction field within 30 deg (bed joints), along it, and in between."""
     a, b = np.array([s_[0] for s_ in segments]), np.array([s_[1] for s_ in segments])
     d = b - a
     length_ = np.linalg.norm(d, axis=1)
     _, t = triangle_tree.query(0.5 * (a + b))
-    keep = (anisotropy[t] > 0.3) & (length_ > 1e-6)
-    angle = np.degrees(np.arccos(np.clip(np.abs(np.einsum("ij,ij->i", d, flow[t])) / (length_ + 1e-12), 0, 1)))
+    keep = mask[t] & (length_ > 1e-6)
+    angle = np.degrees(np.arccos(np.clip(np.abs(np.einsum("ij,ij->i", d, field[t])) / (length_ + 1e-12), 0, 1)))
     w = length_ * keep
     return w[angle > 60].sum() / w.sum(), w[angle < 30].sum() / w.sum(), w[(angle >= 30) & (angle <= 60)].sum() / w.sum()
 
 for name, count, weight, segments in (("new", len(blocks), mass, new_edges), ("as built", len(stones), built, built_edges)):
-    bed_, head_, rest_ = joints(segments)
+    bed_, head_, rest_ = joints(segments, flow, anisotropy > 0.3)
     print(f"   {name:8s}: {count} voussoirs, {weight.sum() / 1000:.1f} t, {np.percentile(weight, 5):.0f} - {np.percentile(weight, 95):.0f} kg "
           f"(5 - 95 %), joints {100 * bed_:.0f} % across the force, {100 * head_:.0f} % along it, {100 * rest_:.0f} % in between")
+bed_, head_, rest_ = joints(built_edges, course_direction, np.ones(len(F), bool))
+print(f"   the stones as built against the new courses: {100 * bed_:.0f} % of their joint length runs with the courses, "
+      f"{100 * head_:.0f} % across them, {100 * rest_:.0f} % in between")
 
-# viewer: the new voussoirs (courses in two alternating greys, joints in black) beside the stones as built
+# viewer, from above with the leg at the bottom as in the papers' figures: the course stripes (the bed joints phi = k
+# on the thrust surface), the new voussoirs (courses in two alternating greys) and the stones as built
 
 box = form.aabb()
-gap = 2.0
-shift = Translation.from_vector([box.xsize + gap, 0.0, 0.0])
+step = box.xsize + 2.0
+to_left = [Translation.from_vector([-i * step, 0.0, 0.0]) for i in range(3)]
 viewer = Viewer()
 viewer.config.renderer.show_grid = False
-width = 2 * box.xsize + gap
-middle = [box.xmin + width / 2, box.ymin + box.ysize / 2, 0.0]
+middle = [box.xmin + box.xsize / 2 - step, box.ymin + box.ysize / 2, 0.0]
 viewer.renderer.camera.target = middle
-viewer.renderer.camera.position = [middle[0], middle[1] - 0.8 * width, 0.8 * width]
+viewer.renderer.camera.fov = 8.0                  # nearly parallel projection, like the figures
+viewer.renderer.camera.position = [middle[0], middle[1] + 0.01, 0.85 * step / np.tan(np.radians(4.0))]
+
+surface = Mesh.from_vertices_and_faces(V.tolist(), F.tolist())
+group = viewer.scene.add_group(name="course stripes")
+group.add(surface, facecolor=Color.grey().lightened(80), show_lines=False)
+for k in range(1, K + 1):
+    for points, closed in isolines(k):
+        points = np.vstack([points, points[:1]]) if closed else points
+        group.add(Polyline(points.tolist()), linecolor=Color.black(), linewidth=1.5)
+for points in [V[[i, j]] for (i, j), c in edge_count.items() if c == 1]:
+    group.add(Polyline(points.tolist()), linecolor=Color.black(), linewidth=1.5)
+
 light, dark = Color.grey().lightened(70), Color.grey().lightened(35)
 group = viewer.scene.add_group(name="new voussoirs")
 for block, k in zip(blocks, course_of):
-    group.add(block, facecolor=light if k % 2 else dark, show_lines=False)
-lines = viewer.scene.add_group(name="new joints")
+    group.add(block.transformed(to_left[1]), facecolor=light if k % 2 else dark, show_lines=False)
 for top in tops:
-    lines.add(Polyline(top.tolist()), linecolor=Color.black(), linewidth=1.5)
+    group.add(Polyline(top.tolist()).transformed(to_left[1]), linecolor=Color.black(), linewidth=1.5)
 group = viewer.scene.add_group(name="stones as built")
 for s_ in stones:
-    group.add(s_.transformed(shift), facecolor=Color.grey().lightened(55), linecolor=Color.black(), linewidth=1.5)
+    group.add(s_.transformed(to_left[2]), facecolor=Color.grey().lightened(55), linecolor=Color.black(), linewidth=1.5)
+
 tags = viewer.scene.add_group(name="labels")
-tags.add(Tag(f"{len(blocks)} voussoirs, thrust network of step 3", [box.xmin + box.xsize / 2 - 3.5, box.ymin - 1.5, 0.0]))
-tags.add(Tag(f"{len(stones)} stones as built", [box.xmax + gap + box.xsize / 2 - 2, box.ymin - 1.5, 0.0]))
+for i, text in enumerate([f"{K + 1} courses", f"{len(blocks)} voussoirs", f"{len(stones)} stones as built"]):
+    tags.add(Tag(text, [box.xmin + box.xsize / 2 - i * step + 1.0, box.ymax + 1.2, 0.0]))
 viewer.show()
 ```

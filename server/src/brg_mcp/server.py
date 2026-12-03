@@ -19,6 +19,7 @@ Each command reaches the chatbot in two ways:
 """
 
 import re
+import sys
 from pathlib import Path
 
 from fastmcp import FastMCP
@@ -109,8 +110,12 @@ RUN = (
 )
 
 
+# Imported by examples but installed with ``compas`` itself, or part of Python.
+INSTALLED = {"compas", "numpy", "scipy", "networkx", *sys.stdlib_module_names}
+
+
 def packages_of(text):
-    """The COMPAS packages that the Python code of a page imports, besides ``compas`` itself.
+    """The packages that the Python code of a page imports and that ``compas`` does not bring.
 
     Parameters
     ----------
@@ -120,11 +125,12 @@ def packages_of(text):
     Returns
     -------
     list[str]
-        For example ``["compas_tna", "compas_viewer"]``, the viewer last.
+        For example ``["compas_tna", "compas_viewer"]``: the COMPAS packages first, then others such as
+        ``potpourri3d``, the viewer last.
 
     """
-    packages = set(re.findall(r"^(?:from|import) (compas_[a-z]+)", text, re.M))
-    return sorted(packages, key=lambda package: (package == "compas_viewer", package))
+    packages = set(re.findall(r"^(?:from|import) ([A-Za-z_][A-Za-z0-9_]*)", text, re.M)) - INSTALLED
+    return sorted(packages, key=lambda package: (package == "compas_viewer", not package.startswith("compas_"), package))
 
 
 def reply(name):

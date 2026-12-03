@@ -99,4 +99,9 @@ def test_python_examples_include_viewer_and_offer_to_run(name):
     assert "viewer.show()" in text
     assert "save and run the Python script" in text
     package = "compas_tna" if name.startswith("tna") else "compas_fd"
-    assert re.search(r"uv add [a-z_ ]*\b{}\b[a-z_ ]* compas_viewer`".format(package), text)
+    assert re.search(r"uv add [a-z0-9_ ]*\b{}\b[a-z0-9_ ]* compas_viewer`".format(package), text)
+
+
+def test_examples_install_the_packages_compas_does_not_bring():
+    assert "uv add compas_dem compas_tna potpourri3d compas_viewer" in reply("tna_compas_armadillo_tessellation")
+    assert "uv add compas_tna compas_viewer`" in reply("tna_compas_mada_pavilion")
