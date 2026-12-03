@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+* TNA examples of the Armadillo vault on its 399 as-built stones (compas_dem): `tna_compas_armadillo_as_built_stones`, `tna_compas_armadillo_best_fit`, `tna_compas_armadillo_tessellation` and `tna_compas_armadillo_best_fit_fixed_form`, each one file that runs the earlier steps.
+
 ### Changed
 
 ### Removed

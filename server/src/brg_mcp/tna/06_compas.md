@@ -22,4 +22,8 @@
 ## Built projects
 
 - `mcp_brg_tna_compas_mada_pavilion`: MADA pavilion
-- `mcp_brg_tna_compas_armadillo_vault`: Armadillo vault
+- `mcp_brg_tna_compas_armadillo_vault`: Armadillo vault, step 1: the published form and force diagrams
+- `mcp_brg_tna_compas_armadillo_as_built_stones`: Armadillo vault, step 2: the published network on the 399 as-built stones
+- `mcp_brg_tna_compas_armadillo_best_fit`: Armadillo vault, step 3: the network fitted into the stones
+- `mcp_brg_tna_compas_armadillo_tessellation`: Armadillo vault, step 4: the fitted surface cut into voussoirs
+- `mcp_brg_tna_compas_armadillo_best_fit_fixed_form`: Armadillo vault, step 5: best fit with the published form diagram fixed

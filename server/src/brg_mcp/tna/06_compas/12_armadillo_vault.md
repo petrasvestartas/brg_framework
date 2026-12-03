@@ -4,6 +4,8 @@ Rebuilt from Rippmann et al., "The Armadillo Vault: Computational design and dig
 
 Checked against the published pair: the form diagram stays as drawn, the largest angle deviation is 0.06 degrees and the force edges are within 0.04 kN on average of the published ones.
 
+Next steps on the stones as built: `mcp_brg_tna_compas_armadillo_as_built_stones`, `mcp_brg_tna_compas_armadillo_best_fit`, `mcp_brg_tna_compas_armadillo_tessellation`, `mcp_brg_tna_compas_armadillo_best_fit_fixed_form`.
+
 Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_viewer 2.0.2`.
 
 ```python

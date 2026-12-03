@@ -41,7 +41,7 @@ def test_tna_lists_its_pages_and_examples():
     assert all("mcp_brg_{}".format(name) in text for name in COMMANDS if COMMANDS[name].parent.name == "tna" and name != "tna")
     examples = [name for name in COMMANDS if name.startswith("tna_compas_")]
     compas_text = ask(lambda client: client.call_tool("command", {"name": "mcp_brg_tna_compas"})).content[0].text
-    assert len(examples) == 12 and all("mcp_brg_{}".format(name) in compas_text for name in examples)
+    assert len(examples) == 16 and all("mcp_brg_{}".format(name) in compas_text for name in examples)
 
 
 @pytest.mark.parametrize("name", ["fd_exercises", "fd_extensions"])
@@ -99,4 +99,4 @@ def test_python_examples_include_viewer_and_offer_to_run(name):
     assert "viewer.show()" in text
     assert "save and run the Python script" in text
     package = "compas_tna" if name.startswith("tna") else "compas_fd"
-    assert "uv add {} compas_viewer".format(package) in text
+    assert re.search(r"uv add [a-z_ ]*\b{}\b[a-z_ ]* compas_viewer`".format(package), text)
