@@ -27,5 +27,6 @@
 - `mcp_brg_tna_compas_armadillo_best_fit`: Armadillo vault, step 3: the network fitted into the stones
 - `mcp_brg_tna_compas_armadillo_tessellation`: Armadillo vault, step 4: the fitted surface cut into voussoirs
 - `mcp_brg_tna_compas_armadillo_best_fit_fixed_form`: Armadillo vault, step 5: best fit with the published form diagram fixed
+- `mcp_brg_tna_compas_armadillo_published_vs_fit`: Armadillo vault, step 6: the published force diagram against three best fits
 - `mcp_brg_tna_compas_striatus_bridge`: Striatus bridge
 - `mcp_brg_tna_compas_striatus_skeleton`: Striatus from a skeleton
