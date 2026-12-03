@@ -16,6 +16,7 @@ import numpy as np
 from compas.colors import Color
 from compas.datastructures import Mesh
 from compas.geometry import Line
+from compas.geometry import Rotation
 from compas.geometry import Scale
 from compas.geometry import Translation
 from compas_tna.diagrams import ForceDiagram
@@ -88,7 +89,8 @@ vertical_from_q(form, scale=data["scale"], kmax=300, tol=1e-6)
 force.attributes["scale"] = data["scale"]
 print(f"1. TNA: largest angle form / force {angle:.3f} deg, crown {max(form.vertices_attribute('z')):.2f} m")
 
-# viewer: as RhinoVAULT shows it: the thrust network as pipes, radius and colour by force, form and force diagram flat
+# viewer: as RhinoVAULT shows it: the thrust network as pipes, radius and colour by force, the form diagram under it,
+# the force diagram beside it, closed by the support reactions and tilted to the camera so it reads like Fig. 5b
 
 STOPS = [(0.0, (0.60, 0.76, 0.92)), (0.25, (0.40, 0.75, 0.85)), (0.45, (0.58, 0.82, 0.18)), (0.65, (0.95, 0.85, 0.08)), (0.85, (0.96, 0.50, 0.10)), (1.0, (0.90, 0.10, 0.15))]
 
@@ -123,11 +125,24 @@ level = np.sqrt(np.minimum(forces / np.percentile(forces, 99.5), 1.0))      # pi
 LEVELS = 16
 band = np.minimum((level * LEVELS).astype(int), LEVELS - 1)
 
+# the horizontal reaction of every support closes its force polygon: the outer edges of the force diagram
+fixed_ = set(form.vertices_where(is_support=True))
+reactions = []
+for v in fixed_:
+    ends = []
+    for n in form.vertex_neighbors(v):
+        if n in fixed_ and not form.edge_attribute((v, n), "_is_edge"):
+            ends += [f for f in (form.halfedge_face((v, n)), form.halfedge_face((n, v))) if f is not None and force.has_vertex(f)]
+    if len(ends) == 2:
+        reactions.append(ends)
+lengths = [np.linalg.norm(np.array(force.vertex_coordinates(a)) - np.array(force.vertex_coordinates(b))) for a, b in reactions]
+
 box = form.aabb()
 force_box = force.aabb()
 size = max(box.xsize, box.ysize) / max(force_box.xsize, force_box.ysize)
 to_side = Translation.from_vector([box.xmax + 1.0 - size * force_box.xmin, box.ymin - size * force_box.ymin, 0.0])
-force = force.transformed(to_side * Scale.from_factors([size, size, size]))
+tilt = Rotation.from_axis_and_angle([1, 0, 0], np.arctan2(1.6, 1.4), point=[0, box.ymin, 0])      # square to the camera
+force = force.transformed(tilt * to_side * Scale.from_factors([size, size, size]))
 
 viewer = Viewer()
 viewer.renderer.camera.target = [box.xmax + 0.5, box.ymin + box.ysize / 2, 0.0]
@@ -144,6 +159,9 @@ for n in range(LEVELS):
         a, b = form.edge_coordinates(edge)
         plan.add(Line([a[0], a[1], 0.0], [b[0], b[1], 0.0]), linecolor=color.darkened(15))
         dual.add(Line(*force.edge_coordinates(force_edge)), linecolor=color.darkened(15), linewidth=2)
+for (a, b), length in zip(reactions, lengths):
+    color = rhinovault(np.sqrt(min(force.attributes["scale"] * length / np.percentile(forces, 99.5), 1.0)))
+    dual.add(Line(force.vertex_coordinates(a), force.vertex_coordinates(b)), linecolor=color.darkened(15), linewidth=2)
 
 viewer.show()
 ```
