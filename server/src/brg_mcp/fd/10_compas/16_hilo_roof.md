@@ -10,7 +10,7 @@ Inferred, not in the files: that the net drawn for the lower layer is the cable 
 
 Result: 17.04 x 7.85 m in plan, -0.540 to +6.590 m high, 163.6 kN of wet concrete on the free nodes. Height deviation from the model: RMS 1.6 mm, largest 8.1 mm (plan: RMS 1.3 mm). Forces 0.9 to 107.6 kN: radial 0.9 to 20.2 kN, ring 1.0 to 62.2 kN, spine 0.9 to 107.6 kN. At the supports 0.9 to 5.5 kN, at the perimeter 1.1 to 107.6 kN, outside the 4 to 50 kN that Veenendaal 2015 set for the perimeter of the earlier design: the funnels need less than 4 kN and the spine ends at the high points need more than 50 kN. Forcing the perimeter into 4 to 50 kN raises the RMS deviation to 14 mm and the spine forces to 163 kN.
 
-Viewer: the input and the output of the force density method side by side, drawn as meshes whose faces hide the cables behind them, the anchored boundary black (the figures of the HiLo form-finding slide of the CAS course). Left, the input: the net in plan, where the anchors and the force densities alone put it (vertical loads do not move the plan of a force density net), each segment coloured by its force density, 0.5 to 300 kN/m on a log scale. Right, the output: the net under the wet concrete, each cable coloured by its force on a square root scale.
+Viewer: the input and the output of the force density method side by side, drawn as meshes whose faces hide the cables behind them, the anchored boundary black (the figures of the HiLo form-finding slide of the CAS course). Left, the input before relaxation: the anchors at their heights and the free nodes flat at the high point, +6.590 m (the force density method does not depend on where the free nodes start), each segment coloured by its force density, 0.5 to 300 kN/m on a log scale. Right, the output: the net under the wet concrete, each cable coloured by its force on a square root scale.
 
 Tested with `compas 2.16.0`, `compas_fd 0.5.4`, `compas_viewer 2.0.2`.
 
@@ -360,22 +360,24 @@ def ramp(i):
 
 
 # 8. the input and the output side by side, as meshes whose faces hide the cables behind them, the anchored boundary black;
-#    input, left: the net in plan, where the anchors and force densities alone put it, each segment coloured by its force density (log scale);
+#    input, left: the net before relaxation, the anchors at their heights and the free nodes flat at the high point (the force density method
+#    does not depend on where the free nodes start), each segment coloured by its force density (log scale);
 #    output, right: the net under the wet concrete, each cable coloured by its force (square root scale)
 segment = {}
 for i, (u, v) in enumerate(edges):
     segment[u, v] = segment[v, u] = i
-plan = mesh.copy()
-for vertex in plan.vertices():
-    x, y, z = plan.vertex_coordinates(vertex)
-    plan.vertex_attributes(vertex, "xyz", [x - 19.0, y, 0.0])
+top = max(z for x, y, z in xyz[: len(anchors)])
+start = mesh.copy()
+for vertex in start.vertices():
+    x, y, z = start.vertex_coordinates(vertex)
+    start.vertex_attributes(vertex, "xyz", [x - 19.0, y, z if vertex in fixed else top])
 q = np.log(forcedensities)
 viewer = Viewer()
 viewer.config.renderer.show_grid = False
 viewer.renderer.view = "ortho"  # parallel projection: both nets seen from the same direction
 viewer.renderer.camera.target = [-0.2, 4.4, 1.5]
 viewer.renderer.camera.position = [-0.2, -13.5, 12.5]
-for name, net, value in (("input", plan, (q - q.min()) / np.ptp(q)), ("output", mesh, np.sqrt((forces - forces.min()) / np.ptp(forces)))):
+for name, net, value in (("input", start, (q - q.min()) / np.ptp(q)), ("output", mesh, np.sqrt((forces - forces.min()) / np.ptp(forces)))):
     edgecolor = {edge: ramp(value[segment[edge]]) if edge in segment else Color.black() for edge in net.edges()}
     viewer.scene.add(net, name=name, facecolor=Color.grey().lightened(85), edgecolor=edgecolor, linewidth=3)
 viewer.show()
