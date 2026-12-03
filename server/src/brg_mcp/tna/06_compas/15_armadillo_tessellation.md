@@ -4,7 +4,7 @@ Rules from Rippmann et al., AAG 2016, section 3.2, and Rippmann and Block, "Comp
 
 Steps: the network of `mcp_brg_tna_compas_armadillo_best_fit` becomes a triangle surface with a membrane force tensor at every node. The courses are level sets of one field phi, 0 on the supports, whose gradient is fitted to the principal compression direction over the course height (the distance to the supports where the stress has no clear direction). Each triangle goes to its course and to a head-joint interval; the joints are smoothed and the voussoirs closed into blocks.
 
-Result: 381 voussoirs (399 as built), 25 to 99 kg (as built 18 to 124 kg, 5 to 95 %), joint length 41 % across the force, 50 % along it, 9 % in between (as built 43, 52, 5 %). The ridge between leg A and the centre is the weakest area: there the as-built pattern was drawn by hand. The viewer shows the new voussoirs, courses in two greys, beside the stones as built.
+Result: 386 voussoirs (399 as built), 27 to 99 kg (as built 18 to 124 kg, 5 to 95 %), joint length 40 % across the force, 50 % along it, 10 % in between (as built 43, 52, 5 %). The ridge between leg A and the centre is the weakest area: there the as-built pattern was drawn by hand. The viewer shows the new voussoirs, courses in two greys, beside the stones as built.
 
 The script runs steps 1 to 3 first, so it is one file; it takes about one and a half minutes. Source: https://github.com/petrasvestartas/template_tiling/blob/main/examples/armadillo/04_tessellation.py
 
@@ -261,7 +261,7 @@ def residual(u):
     q = np.exp(u)
     X, _ = network(q)
     out, _, middle = band(X)
-    return np.concatenate([X[:, 2] - middle, BAND * out, PLAN * (X[:, :2] - X0[free, :2]).ravel(), REG * (u - u0), 10 * thrust(q, X)]), X
+    return np.concatenate([X[:, 2] - middle, BAND * out, PLAN * (X[:, :2] - X0[free, :2]).ravel(), REG * weight * (u - u0), 10 * thrust(q, X)]), X
 
 def jacobian(u, X):
     q = np.exp(u)
@@ -275,7 +275,7 @@ def jacobian(u, X):
     dz = dX[2] - gx[:, None] * dX[0] - gy[:, None] * dX[1]
     _, outside, _ = band(X)
     dT = [(TD * q * (C @ XX[:, d])) + (TD * q) @ (Ci @ dX[d]) for d in range(2)]
-    return np.vstack([dz, BAND * outside[:, None] * dz, PLAN * np.stack([dX[0], dX[1]], 1).reshape(-1, len(q)), REG * np.eye(len(q)), 10 * np.array(dT)])
+    return np.vstack([dz, BAND * outside[:, None] * dz, PLAN * np.stack([dX[0], dX[1]], 1).reshape(-1, len(q)), REG * np.diag(weight), 10 * np.array(dT)])
 
 # 3. best fit: the best single scale of the published q first, then damped Gauss-Newton on u = log q
 scales = np.logspace(-1, 1, 41)
@@ -286,6 +286,8 @@ for s in scales:
 scale0 = scales[np.argmin(errors)]
 u0 = np.log(np.maximum(scale0 * q0, 1e-4 * np.median(q0)))
 u = u0.copy()
+published_force = np.exp(u0) * np.linalg.norm(C @ X0[:, :2], axis=1)
+weight = np.clip(published_force / np.median(published_force), 0.3, 8.0)   # strong members held hardest
 r, X = residual(u)
 damping = 1e-2
 for _ in range(ITERATIONS):

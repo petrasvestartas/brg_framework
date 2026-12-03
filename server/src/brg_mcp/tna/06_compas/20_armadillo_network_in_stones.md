@@ -1,0 +1,444 @@
+Armadillo vault, network in the stones, tna_armadillo_network_in_stones.py: the best-fit thrust network of the Armadillo vault shown inside its 399 as-built stones, cut open in section.
+
+Data and fit as in `mcp_brg_tna_compas_armadillo_best_fit`. Every stone of the compas_dem `BlockModel` is sliced by a vertical plane with compas `Mesh.slice` (`CUT` "x" along the leg through the crown and the touchdown, "y" across both openings, "none" for all stones, transparent), the half in front of the plane is left out and the section drawn dark. The network is clipped at the plane and drawn as thin RhinoVAULT pipes, section and colour by force: where the plane cuts, the pipes run inside the thickness of the stones.
+
+The script runs steps 1 to 3 first, so it is one file. Source: https://github.com/petrasvestartas/template_tiling/blob/main/examples/armadillo/07_network_in_stones.py
+
+Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_dem 0.6.0`, `compas_viewer 2.0.2`, `scipy 1.18.1`.
+
+```python
+import json
+import numpy as np
+from compas.colors import Color
+from compas.datastructures import Mesh
+from compas.files import OBJ
+from compas.geometry import Plane
+from compas.geometry import Transformation
+from compas.matrices import connectivity_matrix
+from compas_dem.elements import Block
+from compas_dem.models import BlockModel
+from compas_tna.diagrams import ForceDiagram
+from compas_tna.diagrams import FormDiagram
+from compas_tna.equilibrium import horizontal_nodal
+from compas_tna.equilibrium import vertical_from_q
+from compas_tna.equilibrium import vertical_from_zmax
+from compas_viewer import Viewer
+from scipy.interpolate import LinearNDInterpolator
+from scipy.interpolate import NearestNDInterpolator
+from scipy.sparse import diags
+from scipy.sparse.linalg import splu
+from scipy.spatial import cKDTree
+from urllib.request import urlopen
+
+URL = "https://raw.githubusercontent.com/petrasvestartas/template_tiling/main/data/templates/armadillo/armadillo_form_diagram.json"
+# ==============================================================================
+# Step 1 of the Armadillo vault (Block Research Group, Venice Biennale 2016): TNA form finding with compas_tna
+# ==============================================================================
+
+data = json.load(urlopen(URL))
+nodes = data["nodes"]
+
+# 1. pattern: the published triangulation, its edges between neighbouring supports included
+lines = [[[*nodes[u], 0.0], [*nodes[v], 0.0]] for u, v in data["edges"]]
+form = FormDiagram.from_lines(lines)
+key = {tuple(round(c, 6) for c in form.vertex_coordinates(v)[:2]): v for v in form.vertices()}
+vertex = [key[(round(x, 6), round(y, 6))] for x, y in nodes]
+node = {v: i for i, v in enumerate(vertex)}
+
+# 2. supports: the three linear supports and the internal touchdown, all on one springing level above the stone bearing
+for i, support in data["supports"].items():
+    form.vertex_attributes(vertex[int(i)], ["is_support", "z"], [True, support["z"]])
+
+# 3. openings: the two holes carry no load; the free edges between supports become boundary faces
+openings = [set(opening) for opening in data["openings"]]
+for face in list(form.faces()):
+    if {node[v] for v in form.face_vertices(face)} in openings:
+        form.face_attribute(face, "_is_loaded", False)
+form.update_boundaries()
+
+# 4. force diagram: the dual, placed from the published force densities q
+force = ForceDiagram.from_formdiagram(form)
+edges = list(form.edges_where(_is_edge=True))
+edge_index = {}
+for n, (u, v) in enumerate(data["edges"]):
+    edge_index[(vertex[u], vertex[v])] = edge_index[(vertex[v], vertex[u])] = n
+index = [edge_index[edge] for edge in edges]
+k_i = form.vertex_index()
+xy = np.array(form.vertices_attributes("xy"))
+force_k_i = force.vertex_index()
+force_edges = [[force_k_i[a], force_k_i[b]] for a, b in force.ordered_edges(form)]
+A = np.zeros((2 * len(force_edges) + 2, 2 * len(force_k_i)))
+b = np.zeros(2 * len(force_edges) + 2)
+for r, ((i, j), (u, v), n) in enumerate(zip(force_edges, edges, index)):
+    du, dv = (xy[k_i[v]] - xy[k_i[u]]) * data["q"][n]
+    A[2 * r, 2 * j], A[2 * r, 2 * i], b[2 * r] = 1, -1, du
+    A[2 * r + 1, 2 * j + 1], A[2 * r + 1, 2 * i + 1], b[2 * r + 1] = 1, -1, dv
+A[-2, 0] = A[-1, 1] = 1
+solution = np.linalg.lstsq(A, b, rcond=None)[0].reshape(-1, 2)
+for key_, i in force_k_i.items():
+    force.vertex_attributes(key_, "xy", [solution[i, 1], -solution[i, 0]])
+
+# 5. bounds: lmin on every form edge and hmin on every force edge, so nothing collapses or flips
+for edge, n in zip(edges, index):
+    length = form.edge_length(edge)
+    form.edge_attributes(edge, ["lmin", "hmin"], [data["lmin_factor"] * length, data["hmin_factor"] * data["q"][n] * length])
+
+# 6. horizontal equilibrium: the force diagram turns parallel to the published form diagram, which stays as drawn
+for _ in range(10):
+    horizontal_nodal(form, force, alpha=100, kmax=500)
+angle = max(form.edges_attribute("_a", keys=edges))
+
+# 7. vertical equilibrium: self-weight on the published horizontal forces, at the force scale fitted to the stones
+vertical_from_q(form, scale=data["scale"], kmax=300, tol=1e-6)
+force.attributes["scale"] = data["scale"]
+print(f"1. TNA: largest angle form / force {angle:.3f} deg, crown {max(form.vertices_attribute('z')):.2f} m")
+
+# ==============================================================================
+# Step 2 of the Armadillo vault: the published thrust network of step 1 placed on the 399 as-built stones
+# ==============================================================================
+
+STONES = "https://raw.githubusercontent.com/BlockResearchGroup/compas_dem/main/data/armadillo.obj"
+GAMMA = 22.76                                         # kN/m3, limestone 2320 kg/m3
+
+# 1. the 399 stones, read as in the compas_dem example dem_armadillo.py: one Block of a BlockModel per stone
+obj = OBJ(STONES)
+obj.read()
+model = BlockModel()
+for name, (vertices, faces) in obj.objects.items():
+    mesh = Mesh.from_vertices_and_faces(vertices, faces)
+    mesh.name = name
+    model.add_element(Block.from_mesh(mesh))
+stones = [block.modelgeometry for block in model.elements()]
+V = np.array(obj.vertices)
+triangles = np.array([[f[0], f[i], f[i + 1]] for f in obj.faces for i in range(1, len(f) - 1)])
+T = V[triangles]
+volume = abs(np.einsum("ij,ij->i", T[:, 0], np.cross(T[:, 1], T[:, 2])).sum()) / 6
+print(f"2. stones: {len(stones)}, {volume:.2f} m3, {volume * GAMMA / 9.81:.1f} t, z {V[:, 2].min():.3f} - {V[:, 2].max():.3f} m")
+
+# 2. plan: similarity fit (turn, scale, shift) of the support nodes onto the bearing edges of the stones
+supports = list(form.vertices_where(is_support=True))
+S = np.array(form.vertices_attributes("xy", keys=supports))
+bearing = V[V[:, 2] < V[:, 2].min() + 0.1]
+tree = cKDTree(bearing[:, :2])
+R, c, t = np.array([[-1.0, 0.0], [0.0, -1.0]]), 1.0, bearing[:, :2].mean(0) + S.mean(0)
+for _ in range(100):
+    _, nearest = tree.query((c * S @ R.T) + t)
+    P, Q = S - S.mean(0), bearing[nearest, :2] - bearing[nearest, :2].mean(0)
+    U, s, Wt = np.linalg.svd(P.T @ Q)
+    R = (U @ Wt).T
+    c = s.sum() / (P**2).sum()
+    t = bearing[nearest, :2].mean(0) - c * R @ S.mean(0)
+distance, _ = tree.query((c * S @ R.T) + t)
+M = np.eye(4)
+M[:2, :2], M[:2, 3] = c * R, t
+form.transform(Transformation.from_matrix(M.tolist()))
+print(f"   plan: turn {np.degrees(np.arctan2(R[1, 0], R[0, 0])):.1f} deg, scale {c:.3f}, supports to stones {np.sqrt((distance**2).mean()):.2f} m rms")
+
+# 3. springing: every support on the bearing level of the three stone corners next to it
+for v in supports:
+    _, nearest = tree.query(form.vertex_attributes(v, "xy"), k=3)
+    form.vertex_attribute(v, "z", float(bearing[nearest, 2].mean()))
+for v in form.vertices_where(is_support=False):
+    form.vertex_attribute(v, "z", 0.0)
+
+# 4. the stones at every node: lowest and highest hit of a vertical ray (intrados, extrados), nan where it misses
+def ray(xy):
+    a, b, c_ = T[:, 0], T[:, 1], T[:, 2]
+    e1, e2 = (b - a)[:, :2], (c_ - a)[:, :2]
+    det = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]
+    det = np.where(np.abs(det) < 1e-12, np.nan, det)
+    d = xy[:, None, :] - a[None, :, :2]
+    u = (d[..., 0] * e2[:, 1] - d[..., 1] * e2[:, 0]) / det
+    w = (e1[:, 0] * d[..., 1] - e1[:, 1] * d[..., 0]) / det
+    inside = (u >= 0) & (w >= 0) & (u + w <= 1)
+    z = a[:, 2] + u * (b - a)[:, 2] + w * (c_ - a)[:, 2]
+    with np.errstate(invalid="ignore"):
+        low, high = np.where(inside, z, np.inf).min(1), np.where(inside, z, -np.inf).max(1)
+    return np.where(np.isfinite(low), low, np.nan), np.where(np.isfinite(high), high, np.nan)
+
+vertices = list(form.vertices())
+XY = np.array(form.vertices_attributes("xy"))
+zb, zt = ray(XY)
+is_free = np.array([not form.vertex_attribute(v, "is_support") for v in vertices])
+has = is_free & np.isfinite(zb) & (zt - zb > 0.02) & (zt - zb < 0.4)  # one stone layer, not an edge or a steep leg wall
+zmid = (zb + zt) / 2
+
+# 5. loads: vertical stone thickness (nearest sampled node where the ray misses) x plan area x unit weight
+thickness = np.where(has, zt - zb, np.nan)
+_, nearest = cKDTree(XY[has]).query(XY)
+thickness = thickness[has][nearest]
+k_i = form.vertex_index()
+area = np.zeros(len(vertices))
+for face in form.faces_where(_is_loaded=True):
+    loop = form.face_vertices(face)
+    x, y = XY[[k_i[v] for v in loop]].T
+    for v in loop:
+        area[k_i[v]] += 0.5 * abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / len(loop)
+load = GAMMA * thickness * area
+for v in vertices:
+    form.vertex_attributes(v, ["px", "py", "pz", "t"], [0.0, 0.0, float(load[k_i[v]]), 0.0])
+print(f"   loads: thickness {thickness.min():.2f} - {thickness.max():.2f} m, plan {area.sum():.1f} m2, self-weight {load.sum():.1f} kN")
+
+# 6. published force densities, crown on the as-built middle surface
+crown = float(np.nanmax(zmid[has]))
+form, scale = vertical_from_zmax(form, crown, kmax=300, xtol=1e-4, rtol=1e-6, density=0.0)
+z = np.array(form.vertices_attribute("z"))
+deviation = (z - zmid)[has]
+inside = ((z >= zb) & (z <= zt))[has].mean()
+print(f"   published q: crown {crown:.2f} m, network - stone middle {deviation.mean():+.2f} m mean, {np.abs(deviation).max():.2f} m max, {100 * inside:.0f} % of the nodes inside the stones")
+
+# ==============================================================================
+# Step 3 of the Armadillo vault: the thrust network fitted into the as-built stones (best-fit TNA)
+# ==============================================================================
+
+ITERATIONS = 50
+PLAN = 0.3  # weight of the pull to the published plan, against 1 for height
+BAND = 20.0  # weight of the penalty for a node outside the stones
+REG = 0.1  # weight of the pull of every log q to the published log q
+
+# 1. the stones as two height fields on a 8 cm plan grid: intrados and extrados, where there is one stone layer
+x, y = np.meshgrid(np.arange(V[:, 0].min(), V[:, 0].max(), 0.08), np.arange(V[:, 1].min(), V[:, 1].max(), 0.08))
+grid = np.column_stack([x.ravel(), y.ravel()])
+low, high = np.concatenate([np.column_stack(ray(chunk)) for chunk in np.array_split(grid, 50)]).T
+ok = np.isfinite(low) & (high - low > 0.02) & (high - low < 0.4)
+fields = [(LinearNDInterpolator(grid[ok], values), NearestNDInterpolator(grid[ok], values)) for values in (low[ok], high[ok])]
+
+def stone(xy):
+    """intrados and extrados height at plan points, the nearest grid value outside the stones."""
+    out = []
+    for linear, nearest in fields:
+        z = linear(xy)
+        z[np.isnan(z)] = nearest(xy[np.isnan(z)])
+        out.append(z)
+    return out
+
+# 2. force density method on the fixed supports: the free nodes for given q
+k_i = form.vertex_index()
+edges = list(form.edges_where(_is_edge=True))
+C = connectivity_matrix([(k_i[u], k_i[v]) for u, v in edges], "csr")
+fixed = [k_i[v] for v in form.vertices_where(is_support=True)]
+free = [i for i in range(form.number_of_vertices()) if i not in set(fixed)]
+Ci, Cf = C[:, free], C[:, fixed]
+X0 = np.array(form.vertices_attributes("xyz"))
+P = np.zeros((len(free), 3))
+P[:, 2] = load[free]
+q0 = np.array(form.edges_attribute("q", keys=edges))
+
+# the touchdown D sits inside the pattern: around it the force diagram closes, so its horizontal reactions sum to zero
+box = form.aabb()
+center = np.array([box.xmin + box.xsize / 2, box.ymin + box.ysize / 2])
+touchdown = np.zeros(len(X0))
+touchdown[[i for i in fixed if np.linalg.norm(X0[i, :2] - center) < 3.0]] = 1.0
+TD = touchdown @ C.T                                  # per edge: +1 / -1 where it leaves / enters the touchdown
+
+def network(q):
+    lu = splu((Ci.T @ diags(q) @ Ci).tocsc())
+    return lu.solve(P - Ci.T @ (q[:, None] * (Cf @ X0[fixed]))), lu
+
+def band(X):
+    """signed distance of each node outside the stones shrunk by 10 % of their thickness, the mask of those, the middle."""
+    zb, zt = stone(X[:, :2])
+    below, above = zb + 0.1 * (zt - zb) - X[:, 2], X[:, 2] - zt + 0.1 * (zt - zb)
+    return np.where(below > 0, -below, np.maximum(above, 0)), (below > 0) | (above > 0), (zb + zt) / 2
+
+def thrust(q, X):
+    """sum of the horizontal reactions of the touchdown."""
+    XX = X0.copy()
+    XX[free] = X
+    return (TD * q) @ (C @ XX[:, :2])
+
+def residual(u):
+    q = np.exp(u)
+    X, _ = network(q)
+    out, _, middle = band(X)
+    return np.concatenate([X[:, 2] - middle, BAND * out, PLAN * (X[:, :2] - X0[free, :2]).ravel(), REG * weight * (u - u0), 10 * thrust(q, X)]), X
+
+def jacobian(u, X):
+    q = np.exp(u)
+    _, lu = network(q)
+    XX = X0.copy()
+    XX[free] = X
+    dX = [-lu.solve((Ci.T @ diags(C @ XX[:, d])).toarray() * q) for d in range(3)]
+    h = 0.02
+    gx = (np.sum(stone(X[:, :2] + [h, 0]), 0) - np.sum(stone(X[:, :2] - [h, 0]), 0)) / (4 * h)
+    gy = (np.sum(stone(X[:, :2] + [0, h]), 0) - np.sum(stone(X[:, :2] - [0, h]), 0)) / (4 * h)
+    dz = dX[2] - gx[:, None] * dX[0] - gy[:, None] * dX[1]
+    _, outside, _ = band(X)
+    dT = [(TD * q * (C @ XX[:, d])) + (TD * q) @ (Ci @ dX[d]) for d in range(2)]
+    return np.vstack([dz, BAND * outside[:, None] * dz, PLAN * np.stack([dX[0], dX[1]], 1).reshape(-1, len(q)), REG * np.diag(weight), 10 * np.array(dT)])
+
+# 3. best fit: the best single scale of the published q first, then damped Gauss-Newton on u = log q
+scales = np.logspace(-1, 1, 41)
+errors = []
+for s in scales:
+    X, _ = network(s * q0)
+    errors.append(np.sqrt(np.mean((X[:, 2] - band(X)[2]) ** 2)))
+scale0 = scales[np.argmin(errors)]
+u0 = np.log(np.maximum(scale0 * q0, 1e-4 * np.median(q0)))
+u = u0.copy()
+published_force = np.exp(u0) * np.linalg.norm(C @ X0[:, :2], axis=1)
+weight = np.clip(published_force / np.median(published_force), 0.3, 8.0)   # strong members held hardest
+r, X = residual(u)
+damping = 1e-2
+for _ in range(ITERATIONS):
+    J = jacobian(u, X)
+    JtJ, g = J.T @ J, J.T @ r
+    while damping < 1e8:
+        step = np.clip(np.linalg.solve(JtJ + damping * np.diag(np.diag(JtJ) + 1e-9), -g), -1, 1)
+        r_new, X_new = residual(u + step)
+        if r_new @ r_new < r @ r:
+            u, r, X, damping = u + step, r_new, X_new, max(damping / 3, 1e-7)
+            break
+        damping *= 4
+q = np.exp(u)
+
+# 4. the fitted plan into the form diagram, vertical equilibrium with compas_tna, the force diagram placed from q
+vertices = list(form.vertices())
+for row, i in enumerate(free):
+    form.vertex_attributes(vertices[i], "xy", X[row, :2].tolist())
+for edge, q_ in zip(edges, q):
+    form.edge_attribute(edge, "q", float(q_))
+vertical_from_q(form, scale=1.0, density=0.0, kmax=100, tol=1e-6)
+xyz = np.array(form.vertices_attributes("xyz"))
+zb, zt = ray(xyz[:, :2])
+hit = np.isfinite(zb)
+hit[fixed] = False
+inside = (xyz[:, 2] >= zb) & (xyz[:, 2] <= zt)
+deviation = (xyz[:, 2] - (zb + zt) / 2)[hit]
+move = np.linalg.norm(xyz[free, :2] - X0[free, :2], axis=1)
+change = np.abs(np.log(q / np.exp(u0)))
+print(f"3. best fit: network - stone middle {100 * np.sqrt(np.mean(deviation**2)):.1f} cm rms, "
+      f"{inside[hit].sum()} of {hit.sum()} nodes inside the stones, plan moved {100 * move.mean():.0f} cm mean, {100 * move.max():.0f} cm max, "
+      f"force densities off the published x {scale0:.2f} by {100 * (np.exp(np.median(change)) - 1):.0f} % median")
+
+f_k_i = force.vertex_index()
+force_edges = [[f_k_i[a], f_k_i[b]] for a, b in force.ordered_edges(form)]
+xy = xyz[:, :2]
+A = np.zeros((2 * len(edges) + 2, 2 * len(f_k_i)))
+b = np.zeros(2 * len(edges) + 2)
+for row, ((i, j), (u_, v_), q_) in enumerate(zip(force_edges, edges, q)):
+    du, dv = (xy[k_i[v_]] - xy[k_i[u_]]) * q_
+    A[2 * row, 2 * j], A[2 * row, 2 * i], b[2 * row] = 1, -1, du
+    A[2 * row + 1, 2 * j + 1], A[2 * row + 1, 2 * i + 1], b[2 * row + 1] = 1, -1, dv
+A[-2, 0] = A[-1, 1] = 1
+solution = np.linalg.lstsq(A, b, rcond=None)[0].reshape(-1, 2)
+for key, i in f_k_i.items():
+    force.vertex_attributes(key, "xy", [solution[i, 1], -solution[i, 0]])
+force.attributes["scale"] = 1.0
+form_vectors = np.array([xy[k_i[v_]] - xy[k_i[u_]] for u_, v_ in edges])
+force_vectors = solution[[j for _, j in force_edges]] - solution[[i for i, _ in force_edges]]
+cosine = np.abs(np.einsum("ij,ij->i", form_vectors, force_vectors)) / np.linalg.norm(form_vectors, axis=1) / np.linalg.norm(force_vectors, axis=1)
+angle = np.degrees(np.arccos(np.clip(cosine, 0, 1)))
+carrying = np.linalg.norm(force_vectors, axis=1) > 0.01 * np.linalg.norm(force_vectors, axis=1).max()
+print(f"   force diagram: {len(force_edges)} edges, largest angle to their form edge {angle[carrying].max():.2f} deg "
+      f"(the {carrying.sum()} edges above 1 % of the largest force; the others carry almost nothing)")
+
+# 5. reactions per support (Van Mele et al. 2016): A the leg, D the internal touchdown, B and C the linear supports
+supports = list(form.vertices_where(is_support=True))
+S = np.array(form.vertices_attributes("xy", keys=supports))
+reaction = -np.array(form.vertices_attributes(["_rx", "_ry", "_rz"], keys=supports))
+box = form.aabb()
+inner = np.linalg.norm(S - center, axis=1) < 3.0      # the touchdown sits inside, the three others on the rim
+leg = ~inner & (S[:, 1] > center[1])                  # the leg points to +y in the frame of the stones
+groups = {"A": leg, "B": ~inner & ~leg & (S[:, 0] > center[0]), "C": ~inner & ~leg & (S[:, 0] < center[0]), "D": inner}
+published = {"A": 40.2, "B": 45.5, "C": 50.9, "D": 53.7}
+print(f"   self-weight {load.sum():.1f} kN, vertical reactions {reaction[:, 2].sum():.1f} kN")
+for name, group in groups.items():
+    rx, ry, rz = reaction[group].sum(0)
+    print(f"   {name}: {group.sum():2d} supports, vertical {rz:5.1f} kN (paper {published[name]}), horizontal {np.hypot(rx, ry):5.1f} kN")
+
+# ==============================================================================
+# Step 7 of the Armadillo vault: the fitted thrust network inside the 399 stones of compas_dem, in section
+# ==============================================================================
+
+CUT = "x"
+
+STOPS = [(0.0, (0.60, 0.76, 0.92)), (0.25, (0.40, 0.75, 0.85)), (0.45, (0.58, 0.82, 0.18)), (0.65, (0.95, 0.85, 0.08)), (0.85, (0.96, 0.50, 0.10)), (1.0, (0.90, 0.10, 0.15))]
+
+def rhinovault(i):
+    """RhinoVAULT force colours: pale blue for the lowest force, through green and yellow to red for the highest."""
+    i = float(np.clip(i, 0.0, 1.0))
+    for (a, ca), (b, cb) in zip(STOPS, STOPS[1:]):
+        if i <= b:
+            return Color(*(np.array(ca) + (i - a) / (b - a) * (np.array(cb) - np.array(ca))))
+
+def pipes(lines, radii, sides=10):
+    """one mesh of pipes, a cylinder of its own radius around every line."""
+    vertices, faces = [], []
+    angle = np.linspace(0, 2 * np.pi, sides, endpoint=False)
+    for (a, b), r in zip(lines, radii):
+        a, b = np.array(a), np.array(b)
+        w = (b - a) / np.linalg.norm(b - a)
+        u = np.cross(w, [0, 0, 1] if abs(w[2]) < 0.9 else [1, 0, 0])
+        u /= np.linalg.norm(u)
+        ring = r * (np.outer(np.cos(angle), u) + np.outer(np.sin(angle), np.cross(w, u)))
+        n = len(vertices)
+        vertices += (a + ring).tolist() + (b + ring).tolist()
+        faces += [[n + i, n + (i + 1) % sides, n + sides + (i + 1) % sides, n + sides + i] for i in range(sides)]
+        faces += [list(range(n + sides - 1, n - 1, -1)), list(range(n + sides, n + 2 * sides))]
+    return Mesh.from_vertices_and_faces(vertices, faces)
+
+# 1. forces: pipe section proportional to the horizontal force, as in step 3
+forces = np.array([force.edge_length(edge) for edge in force.ordered_edges(form)])
+level = np.sqrt(np.minimum(forces / np.percentile(forces, 99.5), 1.0))
+LEVELS = 16
+band = np.minimum((level * LEVELS).astype(int), LEVELS - 1)
+
+# 2. the cut: a vertical plane through the middle of the supports, the stones sliced, the near half left out
+box = form.aabb()
+supports = np.array(form.vertices_attributes("xyz", keys=list(form.vertices_where(is_support=True))))
+center = [float(supports[:, 0].mean()), box.ymin + 0.25 * box.ysize, 0.0]
+axis = {"x": 0, "y": 1}.get(CUT)
+kept, faces_cut = [], []
+normal = [0.0, 0.0, 0.0]
+if axis is not None:
+    normal[axis] = 1.0
+    behind = [c + 0.03 * n for c, n in zip(center, normal)]
+for stone in stones:
+    if axis is None:
+        kept.append(stone)
+        continue
+    side = np.array(stone.vertices_attributes("xyz"))[:, axis] - center[axis]
+    if side.min() >= 0:
+        kept.append(stone)
+    elif side.max() > 0:
+        halves = stone.slice(Plane(center, normal))
+        if halves:
+            kept.append(halves[0])
+            slab = halves[0].slice(Plane(behind, normal))     # a 3 cm slab at the cut, drawn dark: the section
+            if slab:
+                faces_cut.append(slab[1])
+
+# 3. the network behind the plane, its edges clipped at the plane
+lines = []
+for edge in edges:
+    a, b = (np.array(point) for point in form.edge_coordinates(edge))
+    if axis is not None:
+        da, db = a[axis] - center[axis], b[axis] - center[axis]
+        if max(da, db) <= 0:
+            lines.append(None)
+            continue
+        if da < 0:
+            a = a + (b - a) * da / (da - db)
+        if db < 0:
+            b = b + (a - b) * db / (db - da)
+    lines.append((a, b))
+
+# viewer: the cut stones in grey, the section dark, the network in RhinoVAULT pipes, seen square onto the cut
+viewer = Viewer()
+middle = [box.xmin + box.xsize / 2, box.ymin + box.ysize / 2, 1.8]
+viewer.renderer.camera.target = middle
+viewer.renderer.camera.position = {0: [middle[0] - 24.0, middle[1], 5.0], 1: [middle[0], middle[1] - 24.0, 5.0]}.get(axis, [middle[0], middle[1] - 16.0, 14.0])
+group = viewer.scene.add_group(name="stones")
+for stone in kept:
+    group.add(stone, facecolor=Color.grey().lightened(60), linecolor=Color.grey().lightened(20), opacity=0.35)
+section = viewer.scene.add_group(name="section")
+for slab in faces_cut:
+    section.add(slab, facecolor=Color.grey().darkened(20), show_lines=False)
+network = viewer.scene.add_group(name="thrust network")
+for n in range(LEVELS):
+    members = [(line, i) for line, i, b in zip(lines, level, band) if b == n and line is not None]
+    if members:
+        network.add(pipes([line for line, _ in members], [max(0.008, 0.035 * i) for _, i in members]), facecolor=rhinovault((n + 0.5) / LEVELS), show_lines=False)
+viewer.show()
+```

@@ -2,7 +2,7 @@ Armadillo vault, published against best fit, tna_armadillo_published_vs_fit.py: 
 
 Data and steps as in `mcp_brg_tna_compas_armadillo_best_fit`, run four times from the network of `mcp_brg_tna_compas_armadillo_as_built_stones`: the published force densities times the best single scale (no fit), then best fits with a pull of every force density to the published one of `REG` 0.3, 0.1 and 0.01.
 
-Result, left to right: 25.4 cm RMS off the middle surface of the stones and 170 of 636 nodes inside; 4.8 cm, 632 of 645, forces 14 % (median) off the published ones; 4.3 cm, 645 of 649, 25 %; 2.6 cm, 629 of 634, 112 %. The changes are local, mostly next to the openings and the supports; no group of edges (arches, fans, interior) is stiffer as a whole. The viewer shows four columns, each the stones with the network above and its force diagram below, all force diagrams at one scale, every edge grey where its force is the published one, red where the fit made it larger, blue where smaller.
+Result, left to right: 25.4, 5.0, 4.3 and 2.8 cm RMS off the middle surface of the stones. The changes are local, mostly next to the openings and the supports; no group of edges (arches, fans, interior) is stiffer as a whole. The viewer shows four columns, each the stones with the network above and its force diagram below, all force diagrams at one scale, every edge grey where its force is the published one, red where the fit made it larger, blue where smaller.
 
 The script runs steps 1 and 2 first and step 3 four times, so it is one file; it takes about three minutes. Source: https://github.com/petrasvestartas/template_tiling/blob/main/examples/armadillo/06_published_vs_fit.py
 
@@ -216,12 +216,12 @@ def stone(xy):
         out.append(z)
     return out
 
-published_form, published_force = form, force
+step2_form, step2_force = form, force
 runs = []
 for number, settings in enumerate(SOLUTIONS, 1):
     print(f"6.{number} {settings}")
     ITERATIONS, REG = settings["ITERATIONS"], settings["REG"]
-    form, force = published_form.copy(), published_force.copy()
+    form, force = step2_form.copy(), step2_force.copy()
     # 2. force density method on the fixed supports: the free nodes for given q
     k_i = form.vertex_index()
     edges = list(form.edges_where(_is_edge=True))
@@ -261,7 +261,7 @@ for number, settings in enumerate(SOLUTIONS, 1):
         q = np.exp(u)
         X, _ = network(q)
         out, _, middle = band(X)
-        return np.concatenate([X[:, 2] - middle, BAND * out, PLAN * (X[:, :2] - X0[free, :2]).ravel(), REG * (u - u0), 10 * thrust(q, X)]), X
+        return np.concatenate([X[:, 2] - middle, BAND * out, PLAN * (X[:, :2] - X0[free, :2]).ravel(), REG * weight * (u - u0), 10 * thrust(q, X)]), X
 
     def jacobian(u, X):
         q = np.exp(u)
@@ -275,7 +275,7 @@ for number, settings in enumerate(SOLUTIONS, 1):
         dz = dX[2] - gx[:, None] * dX[0] - gy[:, None] * dX[1]
         _, outside, _ = band(X)
         dT = [(TD * q * (C @ XX[:, d])) + (TD * q) @ (Ci @ dX[d]) for d in range(2)]
-        return np.vstack([dz, BAND * outside[:, None] * dz, PLAN * np.stack([dX[0], dX[1]], 1).reshape(-1, len(q)), REG * np.eye(len(q)), 10 * np.array(dT)])
+        return np.vstack([dz, BAND * outside[:, None] * dz, PLAN * np.stack([dX[0], dX[1]], 1).reshape(-1, len(q)), REG * np.diag(weight), 10 * np.array(dT)])
 
     # 3. best fit: the best single scale of the published q first, then damped Gauss-Newton on u = log q
     scales = np.logspace(-1, 1, 41)
@@ -286,6 +286,8 @@ for number, settings in enumerate(SOLUTIONS, 1):
     scale0 = scales[np.argmin(errors)]
     u0 = np.log(np.maximum(scale0 * q0, 1e-4 * np.median(q0)))
     u = u0.copy()
+    published_force = np.exp(u0) * np.linalg.norm(C @ X0[:, :2], axis=1)
+    weight = np.clip(published_force / np.median(published_force), 0.3, 8.0)   # strong members held hardest
     r, X = residual(u)
     damping = 1e-2
     for _ in range(ITERATIONS):
