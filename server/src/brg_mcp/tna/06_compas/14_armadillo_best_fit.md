@@ -2,9 +2,9 @@ Armadillo vault, best fit, tna_armadillo_best_fit.py: the thrust network fitted 
 
 Data: as in `mcp_brg_tna_compas_armadillo_as_built_stones`: the published form diagram and force densities (Rippmann et al., AAG 2016, Fig. 5) and the 399 as-built stones of compas_dem (`data/armadillo.obj`, https://github.com/BlockResearchGroup/compas_dem/blob/main/data/armadillo.obj), read into a compas_dem `BlockModel` as in its example https://blockresearchgroup.github.io/compas_dem/latest/examples/dem_armadillo.html.
 
-Steps: the stones become two height fields (intrados, extrados) on an 8 cm grid. The unknowns are the force densities, q = exp(u), so every edge stays in compression. A damped Gauss-Newton loop, started from the best single scale of the published q, fits the network by the force density method: every node on the middle surface of the stones, a penalty within 10 % of the thickness of the intrados or the extrados, a weak pull to the published plan, and no horizontal thrust on the internal touchdown, so the force diagram closes around it. Then `vertical_from_q` gives the heights and the reactions, and the force diagram is placed from q, in kN.
+Steps: the stones become two height fields (intrados, extrados) on an 8 cm grid. The unknowns are the force densities, q = exp(u), so every edge stays in compression. A damped Gauss-Newton loop, started from the best single scale of the published q, fits the network by the force density method: every node on the middle surface of the stones, a penalty within 10 % of the thickness of the intrados or the extrados (`BAND`), a weak pull to the published plan (`PLAN`), a pull of every force density to the published one times 0.89 (`REG`), and no horizontal thrust on the internal touchdown, so the force diagram closes around it. Then `vertical_from_q` gives the heights and the reactions, and the force diagram is placed from q, in kN.
 
-Result: 3.0 cm RMS off the middle surface of the stones, 629 of 633 nodes inside them, the plan moved 7 cm on average; form and force edges parallel. Vertical reactions A 44.0, B 62.1, C 56.8, D 59.6 kN (Van Mele et al., IASS 2016: 40.2, 45.5, 50.9, 53.7 kN), horizontal A 32.0, B 35.1, C 36.6, D 0 kN. The viewer shows the stones, the fitted network and its force diagram beside it, every edge coloured by its horizontal force (blue low, red high).
+Result: 4.3 cm RMS off the middle surface of the stones, 645 of 649 nodes inside them, the plan moved 15 cm on average, the force densities 25 % (median) off the published ones; form and force edges parallel (0.02 degrees). Vertical reactions A 43.9, B 60.7, C 56.3, D 61.6 kN (Van Mele et al., IASS 2016: 40.2, 45.5, 50.9, 53.7 kN), horizontal A 31.3, B 32.9, C 36.2, D 0 kN. A smaller `REG` fits the stones closer and moves the forces further from the published ones. The viewer shows the stones, the fitted network and its force diagram beside it, every edge coloured by its horizontal force (blue low, red high).
 
 With the published form diagram held fixed the stones cannot be reached; see `mcp_brg_tna_compas_armadillo_best_fit_fixed_form`. The script runs steps 1 and 2 first, so it is one file. Source: https://github.com/petrasvestartas/template_tiling/blob/main/examples/armadillo/03_best_fit_tna.py
 
@@ -198,7 +198,9 @@ print(f"   published q: crown {crown:.2f} m, network - stone middle {deviation.m
 # ==============================================================================
 
 ITERATIONS = 50
-PLAN = 0.3                                            # weight of the pull to the published plan, against 1 for height
+PLAN = 0.3  # weight of the pull to the published plan, against 1 for height
+BAND = 20.0  # weight of the penalty for a node outside the stones
+REG = 0.1  # weight of the pull of every log q to the published log q
 
 # 1. the stones as two height fields on a 8 cm plan grid: intrados and extrados, where there is one stone layer
 x, y = np.meshgrid(np.arange(V[:, 0].min(), V[:, 0].max(), 0.08), np.arange(V[:, 1].min(), V[:, 1].max(), 0.08))
@@ -255,7 +257,7 @@ def residual(u):
     q = np.exp(u)
     X, _ = network(q)
     out, _, middle = band(X)
-    return np.concatenate([X[:, 2] - middle, 5 * out, PLAN * (X[:, :2] - X0[free, :2]).ravel(), 1e-3 * (u - u0), 10 * thrust(q, X)]), X
+    return np.concatenate([X[:, 2] - middle, BAND * out, PLAN * (X[:, :2] - X0[free, :2]).ravel(), REG * (u - u0), 10 * thrust(q, X)]), X
 
 def jacobian(u, X):
     q = np.exp(u)
@@ -269,7 +271,7 @@ def jacobian(u, X):
     dz = dX[2] - gx[:, None] * dX[0] - gy[:, None] * dX[1]
     _, outside, _ = band(X)
     dT = [(TD * q * (C @ XX[:, d])) + (TD * q) @ (Ci @ dX[d]) for d in range(2)]
-    return np.vstack([dz, 5 * outside[:, None] * dz, PLAN * np.stack([dX[0], dX[1]], 1).reshape(-1, len(q)), 1e-3 * np.eye(len(q)), 10 * np.array(dT)])
+    return np.vstack([dz, BAND * outside[:, None] * dz, PLAN * np.stack([dX[0], dX[1]], 1).reshape(-1, len(q)), REG * np.eye(len(q)), 10 * np.array(dT)])
 
 # 3. best fit: the best single scale of the published q first, then damped Gauss-Newton on u = log q
 scales = np.logspace(-1, 1, 41)
@@ -277,7 +279,8 @@ errors = []
 for s in scales:
     X, _ = network(s * q0)
     errors.append(np.sqrt(np.mean((X[:, 2] - band(X)[2]) ** 2)))
-u0 = np.log(np.maximum(scales[np.argmin(errors)] * q0, 1e-4 * np.median(q0)))
+scale0 = scales[np.argmin(errors)]
+u0 = np.log(np.maximum(scale0 * q0, 1e-4 * np.median(q0)))
 u = u0.copy()
 r, X = residual(u)
 damping = 1e-2
@@ -307,8 +310,10 @@ hit[fixed] = False
 inside = (xyz[:, 2] >= zb) & (xyz[:, 2] <= zt)
 deviation = (xyz[:, 2] - (zb + zt) / 2)[hit]
 move = np.linalg.norm(xyz[free, :2] - X0[free, :2], axis=1)
+change = np.abs(np.log(q / np.exp(u0)))
 print(f"3. best fit: network - stone middle {100 * np.sqrt(np.mean(deviation**2)):.1f} cm rms, "
-      f"{inside[hit].sum()} of {hit.sum()} nodes inside the stones, plan moved {100 * move.mean():.0f} cm mean, {100 * move.max():.0f} cm max")
+      f"{inside[hit].sum()} of {hit.sum()} nodes inside the stones, plan moved {100 * move.mean():.0f} cm mean, {100 * move.max():.0f} cm max, "
+      f"force densities off the published x {scale0:.2f} by {100 * (np.exp(np.median(change)) - 1):.0f} % median")
 
 f_k_i = force.vertex_index()
 force_edges = [[f_k_i[a], f_k_i[b]] for a, b in force.ordered_edges(form)]
@@ -363,7 +368,7 @@ to_side = Translation.from_vector([box.xmax + 1.5 - size * force_box.xmin, box.y
 dual = force.transformed(to_side * Scale.from_factors([size, size, size]))
 
 viewer = Viewer()
-width = box.xsize + 1.5 + dual.aabb().xsize + 2.0          # the vault and the force diagram side by side
+width = box.xsize + 1.5 + dual.aabb().xsize            # the vault and the force diagram side by side
 middle = [box.xmin + width / 2, box.ymin + box.ysize / 2, 1.0]
 viewer.renderer.camera.target = middle
 viewer.renderer.camera.position = [middle[0], middle[1] - 0.95 * width, 0.75 * width]
