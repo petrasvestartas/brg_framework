@@ -10,6 +10,8 @@ Inferred, not in the files: that the net drawn for the lower layer is the cable 
 
 Result: 17.04 x 7.85 m in plan, -0.540 to +6.590 m high, 163.6 kN of wet concrete on the free nodes. Height deviation from the model: RMS 1.6 mm, largest 8.1 mm (plan: RMS 1.3 mm). Forces 0.9 to 107.6 kN: radial 0.9 to 20.2 kN, ring 1.0 to 62.2 kN, spine 0.9 to 107.6 kN. At the supports 0.9 to 5.5 kN, at the perimeter 1.1 to 107.6 kN, outside the 4 to 50 kN that Veenendaal 2015 set for the perimeter of the earlier design: the funnels need less than 4 kN and the spine ends at the high points need more than 50 kN. Forcing the perimeter into 4 to 50 kN raises the RMS deviation to 14 mm and the spine forces to 163 kN.
 
+Viewer: the input and the output of the force density method side by side, drawn as meshes whose faces hide the cables behind them, the anchored boundary black (the figures of the HiLo form-finding slide of the CAS course). Left, the input: the net in plan, where the anchors and the force densities alone put it (vertical loads do not move the plan of a force density net), each segment coloured by its force density, 0.5 to 300 kN/m on a log scale. Right, the output: the net under the wet concrete, each cable coloured by its force on a square root scale.
+
 Tested with `compas 2.16.0`, `compas_fd 0.5.4`, `compas_viewer 2.0.2`.
 
 ```python
@@ -17,8 +19,6 @@ import numpy as np
 from compas.colors import Color
 from compas.datastructures import Graph
 from compas.datastructures import Mesh
-from compas.geometry import Line
-from compas.geometry import Point
 from compas_fd.solvers import fd_numpy
 from compas_viewer import Viewer
 
@@ -354,22 +354,29 @@ for family in cables:
     print(f"{family}: {len(cables[family])} cables, forces {f.min():.1f} to {f.max():.1f} kN")
 
 
-def ramp(force):
-    """compas Color.from_i, blue low to red high on a square root scale of the force, its bright yellow darkened a little so it reads on white."""
-    i = ((force - forces.min()) / (forces.max() - forces.min())) ** 0.5
+def ramp(i):
+    """compas Color.from_i, blue low (0) to red high (1), its bright yellow darkened a little so it reads on white."""
     return Color.from_i(i).darkened(30 * max(0.0, 1.0 - abs(i - 0.75) / 0.2))
 
 
+# 8. the input and the output side by side, as meshes whose faces hide the cables behind them, the anchored boundary black;
+#    input, left: the net in plan, where the anchors and force densities alone put it, each segment coloured by its force density (log scale);
+#    output, right: the net under the wet concrete, each cable coloured by its force (square root scale)
+segment = {}
+for i, (u, v) in enumerate(edges):
+    segment[u, v] = segment[v, u] = i
+plan = mesh.copy()
+for vertex in plan.vertices():
+    x, y, z = plan.vertex_coordinates(vertex)
+    plan.vertex_attributes(vertex, "xyz", [x - 19.0, y, 0.0])
+q = np.log(forcedensities)
 viewer = Viewer()
-viewer.renderer.camera.target = [9.4, 4.4, 2.6]
-viewer.renderer.camera.position = [-4.0, -12.0, 12.5]
-for family in cables:
-    group = viewer.scene.add_group(name=family)
-    for (u, v), force, name in zip(edges, forces, families):
-        if name == family:
-            group.add(Line(vertices[u], vertices[v]), linecolor=ramp(force), linewidth=3)
-group = viewer.scene.add_group(name="anchors")
-for u in fixed:
-    group.add(Point(*vertices[u]), pointcolor=Color.black(), pointsize=8)
+viewer.config.renderer.show_grid = False
+viewer.renderer.view = "ortho"  # parallel projection: both nets seen from the same direction
+viewer.renderer.camera.target = [-0.2, 4.4, 1.5]
+viewer.renderer.camera.position = [-0.2, -13.5, 12.5]
+for name, net, value in (("input", plan, (q - q.min()) / np.ptp(q)), ("output", mesh, np.sqrt((forces - forces.min()) / np.ptp(forces)))):
+    edgecolor = {edge: ramp(value[segment[edge]]) if edge in segment else Color.black() for edge in net.edges()}
+    viewer.scene.add(net, name=name, facecolor=Color.grey().lightened(85), edgecolor=edgecolor, linewidth=3)
 viewer.show()
 ```

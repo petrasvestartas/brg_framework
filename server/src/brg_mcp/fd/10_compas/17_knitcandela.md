@@ -8,6 +8,8 @@ Inferred, not published: the touchdown radius (1.30 m) and width, the rim radius
 
 Result: 6.0 x 5.6 m in plan, 0 to 4.2 m high, 41 m² and 41 kN, cable forces 0.1 to 1.1 kN.
 
+Viewer: the input and the output of the force density method side by side, drawn as meshes whose faces hide the cables behind them, the anchored boundary black (the figures of the KnitCandela form-finding slide of the CAS course). Left, the input: the starting tube, each cable coloured by its force density, 3.0 kN/m for the vertical cables and 0.5 kN/m for the rings. Right, the output: the net under the weight of the shell, each cable coloured by its force.
+
 Tested with `compas 2.16.0`, `compas_fd 0.5.4`, `compas_viewer 2.0.2`.
 
 ```python
@@ -19,8 +21,6 @@ from math import sin
 import numpy as np
 from compas.colors import Color
 from compas.datastructures import Mesh
-from compas.geometry import Line
-from compas.geometry import Point
 from compas_fd.solvers import fd_numpy
 from compas_viewer import Viewer
 
@@ -100,18 +100,25 @@ print("force range:", forces.min(), forces.max(), "kN")
 
 
 def ramp(i):
-    """compas Color.from_i, blue low to red high, its bright yellow darkened a little so it reads on white."""
+    """compas Color.from_i, blue low (0) to red high (1), its bright yellow darkened a little so it reads on white."""
     return Color.from_i(i).darkened(30 * max(0.0, 1.0 - abs(i - 0.75) / 0.2))
 
 
+# 5. the input and the output side by side, as meshes whose faces hide the cables behind them, the anchored boundary black;
+#    input, left: the starting tube, each cable coloured by its force density; output, right: the net under the weight of the shell,
+#    each cable coloured by its force
+segment = {}
+for i, (u, v) in enumerate(edges):
+    segment[u, v] = segment[v, u] = i
+tube = Mesh.from_vertices_and_faces([[x - 7.0, y, z] for x, y, z in xyz], faces)
+q = np.array(forcedensities)
 viewer = Viewer()
-viewer.renderer.camera.target = [0.0, 0.0, 2.0]
-viewer.renderer.camera.position = [0.0, -12.0, 3.5]
-net = viewer.scene.add_group(name="cable net")
-for (u, v), force in zip(edges, forces):
-    net.add(Line(result.vertices[u], result.vertices[v]), linecolor=ramp((force - forces.min()) / (forces.max() - forces.min())), linewidth=3)
-anchors = viewer.scene.add_group(name="anchors")
-for u in fixed:
-    anchors.add(Point(*result.vertices[u]), pointcolor=Color.black(), pointsize=8)
+viewer.config.renderer.show_grid = False
+viewer.renderer.view = "ortho"  # parallel projection: both nets seen from the same direction
+viewer.renderer.camera.target = [-3.5, 0.0, 2.0]
+viewer.renderer.camera.position = [-3.5, -8.43, 3.08]
+for name, net, value in (("input", tube, (q - q.min()) / np.ptp(q)), ("output", mesh, (forces - forces.min()) / np.ptp(forces))):
+    edgecolor = {edge: ramp(value[segment[edge]]) if edge in segment else Color.black() for edge in net.edges()}
+    viewer.scene.add(net, name=name, facecolor=Color.grey().lightened(85), edgecolor=edgecolor, linewidth=3)
 viewer.show()
 ```
