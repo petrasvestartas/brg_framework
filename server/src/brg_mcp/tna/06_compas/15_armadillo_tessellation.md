@@ -2,9 +2,9 @@ Armadillo vault, tessellation, tna_armadillo_tessellation.py: the best-fit thrus
 
 Rules from Rippmann et al., AAG 2016, section 3.2, and Rippmann and Block, "Computational Tessellation of Freeform, Cut-Stone Vaults", Nexus Network Journal 2018: courses whose bed joints cross the force flow, course height 80 cm at the supports to 40 cm at the top, voussoirs 50 cm long, a staggered bond, and the thickness of the stones as built offset to both sides of the thrust surface.
 
-Steps: the network of `mcp_brg_tna_compas_armadillo_best_fit` becomes a triangle surface, refined until no edge is longer than 6 cm (`MESH`), the longest edges first; a triangle the fit left turned over is put right first. With `FIELD` "lines" (default) the pattern is given as drawn lines (`armadillo_joint_lines.json` in template_tiling): 69 course lines, each a polyline on the middle surface with a point where a head joint meets it, and 331 head joints, each one straight line; no outline of a stone or of the vault. Every drawn point goes onto the thrust surface, every segment is walked from triangle to triangle straight to its end, a line that ends free runs on to the edge of the surface (`REACH`), the edges crossed are joints, and the triangles that hang together between joints are one voussoir; the vertices of the joints then move onto the drawn lines. `JOINTS` False cuts along the course lines alone, the course stripes of DETAIL 2016, Fig. 10b. `FIELD` "patches" takes the course lines from a rough global subdivision instead (`armadillo_course_patches.json`): 15 smooth lines given as B-spline control points (78 in all) that bound 11 strips of the vault (one from each support, the leg in two, two along each arm between an opening and the edge) and 15 lines at the centre, round the three singular points, as polylines with their corners (130 points). Inside a strip a course line is a blend of the strip's two ends: the points where the heat-method distance on the surface to the first (a support or a line) is a given share of the sum of the distances to both, so it is an offset of the support next to a support. Every course line outside the centre is then smoothed into a cubic spline with a knot every 1.5 m (`KNOTS`), as in the course drawing of AAG 2016, Fig. 6b. The head joints of the drawn lines then end on these course lines (`SNAP`). `FIELD` "built" gives every triangle the stone above it instead. The other modes generate courses as stripes of one field phi, as for the MADA courses: the heat-method geodesic distance to the supports (potpourri3d), turned square to the free edges within 0.6 m, divided by the course height (70 cm at the supports to 40 cm at the top) and integrated by least squares; "guides" pins phi to a few course lines given as plain input (`armadillo_guide_curves.json`), "edges" uses the rules alone, "force" follows the principal compression. There each triangle goes to its course and to a head-joint interval, and the joints are staggered and smoothed. The voussoirs are closed into blocks with the thickness of the stones.
+Steps: the network of `mcp_brg_tna_compas_armadillo_best_fit` becomes a triangle surface, refined until no edge is longer than 6 cm (`MESH`), the longest edges first; a triangle the fit left turned over is put right first. With `FIELD` "lines" (default) the pattern is given as drawn lines (`armadillo_joint_lines.json` in template_tiling): 69 course lines, each a polyline on the middle surface with a point where a head joint meets it, and 331 head joints, each one straight line; no outline of a stone or of the vault. Every drawn point goes onto the thrust surface, every segment is walked from triangle to triangle straight to its end, a line that ends free runs on to the edge of the surface (`REACH`), the edges crossed are joints, and the triangles that hang together between joints are one voussoir; the vertices of the joints then move onto the drawn lines. `JOINTS` False cuts along the course lines alone, the course stripes of DETAIL 2016, Fig. 10b. `FIELD` "patches" takes the course lines from a rough global subdivision instead (`armadillo_course_patches.json`): 30 lines, each given by a few points (132 in all) and drawn as the geodesics on the thrust surface from point to point: 15 that bound 11 strips of the vault (one from each support, the leg in two, two along each arm between an opening and the edge) and 15 at the centre, round the three singular points, which keep their corners. Many are one geodesic between their two end points (the lines across the arms and the leg are geodesics to 1 - 2 cm). Inside a strip a course line is a blend of the strip's two ends: the points where the heat-method distance on the surface to the first (a support or a line) is a given share of the sum of the distances to both, so it is an offset of the support next to a support. Every course line outside the centre is then smoothed into a cubic spline with a knot every 1.5 m (`KNOTS`), as in the course drawing of AAG 2016, Fig. 6b. The head joints of the drawn lines then end on these course lines (`SNAP`). `FIELD` "built" gives every triangle the stone above it instead. The other modes generate courses as stripes of one field phi, as for the MADA courses: the heat-method geodesic distance to the supports (potpourri3d), turned square to the free edges within 0.6 m, divided by the course height (70 cm at the supports to 40 cm at the top) and integrated by least squares; "guides" pins phi to a few course lines given as plain input (`armadillo_guide_curves.json`), "edges" uses the rules alone, "force" follows the principal compression. There each triangle goes to its course and to a head-joint interval, and the joints are staggered and smoothed. The voussoirs are closed into blocks with the thickness of the stones.
 
-Result: 399 voussoirs, one under every stone as built, 13 to 122 kg (as built 18 to 124 kg, 5 to 95 %). Measured centimetre by centimetre against the middle outlines of the stones, the joints lie 0.4 cm from them on average, all within 5 cm and 99 % within 2 cm (the stones stand 1 to 3 cm apart). With `FIELD` "patches", 39 of the 69 course lines are generated, 2.6 cm from the built ones on average and all of their length within 10 cm, and the 399 voussoirs have their joints 2.0 cm from the stones' on average, 94 % within 5 cm (measured on the thrust surface). Rules do not give this pattern: with the course lines as built, head joints set evenly along each course come within 10 cm of the built ones for 58 %; generated courses bring 73 % of the bed joints within 10 cm with five guide lines and 57 % with the rules alone. The viewer shows the drawn course lines, the voussoirs and the stones as built.
+Result: 399 voussoirs, one under every stone as built, 13 to 122 kg (as built 18 to 124 kg, 5 to 95 %). Measured centimetre by centimetre against the middle outlines of the stones, the joints lie 0.4 cm from them on average, all within 5 cm and 99 % within 2 cm (the stones stand 1 to 3 cm apart). With `FIELD` "patches", 39 of the 69 course lines are generated, 2.2 cm from the built ones on average and all of their length within 10 cm, and the 399 voussoirs have their joints 1.8 cm from the stones' on average, 96 % within 5 cm (measured on the thrust surface). Rules do not give this pattern: with the course lines as built, head joints set evenly along each course come within 10 cm of the built ones for 58 %; generated courses bring 73 % of the bed joints within 10 cm with five guide lines and 57 % with the rules alone. The viewer shows the drawn course lines, the voussoirs and the stones as built.
 
 The script runs steps 1 to 3 first, so it is one file; it takes about three minutes and needs `potpourri3d`. Source: https://github.com/petrasvestartas/template_tiling/blob/main/examples/armadillo/04_tessellation.py
 
@@ -30,7 +30,6 @@ from compas_tna.equilibrium import vertical_from_q
 from compas_tna.equilibrium import vertical_from_zmax
 from compas_viewer import Viewer
 from compas_viewer.scene import Tag
-from scipy.interpolate import BSpline
 from scipy.interpolate import LinearNDInterpolator
 from scipy.interpolate import make_lsq_spline
 from scipy.interpolate import NearestNDInterpolator
@@ -912,20 +911,23 @@ if FIELD in ("lines", "patches"):
         return near[best], on[best]
 
     if FIELD == "patches":
-        # the course lines from the rough global subdivision of the vault (PATCHES): a few smooth lines (B-splines, laid on
-        # the thrust surface) bound strips, one from each support and one along each arm between the openings and the
-        # edge. Inside a strip a course line is a blend of its two ends: the points where the distance on the surface to
-        # the first curve (a support or a line; the heat method) is a given share of the sum of the distances to both.
-        # Next to a support such a line is an offset of the support, next to a line an offset of that line.
+        # the course lines from the rough global subdivision of the vault (PATCHES): a few lines, each the geodesics on the
+        # thrust surface through a few given points, bound strips, one from each support and one along each arm between
+        # the openings and the edge. Inside a strip a course line is a blend of its two ends: the points where the distance
+        # on the surface to the first curve (a support or a line; the heat method) is a given share of the sum of the
+        # distances to both. Next to a support such a line is an offset of the support, next to a line an offset of that line.
         given = json.load(urlopen(PATCHES))
         heat = pp3d.MeshHeatMethodDistanceSolver(V, F)
         vertex_tree = cKDTree(V)
 
-        def spline(control):
-            control = np.array(control, float)
-            degree = min(3, len(control) - 1)
-            knots = np.concatenate([[0] * degree, np.linspace(0, 1, len(control) - degree + 1), [1] * degree])
-            return smoothed(np.array([onto_surface(point)[1] for point in BSpline(knots, control, degree)(np.linspace(0, 1, 40 * len(control)))]))
+        geodesics = pp3d.EdgeFlipGeodesicSolver(V, F)
+
+        def geodesic(points):
+            """the line through the given points: from each to the next the shortest way on the thrust surface"""
+            points = [onto_surface(np.array(point, float))[1] for point in points]
+            at = [int(vertex_tree.query(point)[1]) for point in points]
+            pieces = [geodesics.find_geodesic_path(a_, b_)[1:-1] if a_ != b_ else np.zeros((0, 3)) for a_, b_ in zip(at[:-1], at[1:])]
+            return np.vstack([points[0]] + [row for piece, point in zip(pieces, points[1:]) for row in (piece, point)])
 
         def smoothed(points):
             """a cubic spline through points on the surface (a knot every KNOTS, the ends held). The thrust surface is the
@@ -940,8 +942,8 @@ if FIELD in ("lines", "patches"):
             dense = np.vstack([a_ + np.linspace(0, 1, max(2, int(np.linalg.norm(b_ - a_) / 0.01)))[:, None] * (b_ - a_) for a_, b_ in zip(line[:-1], line[1:])])
             return heat.compute_distance_multisource(np.unique(vertex_tree.query(dense)[1]).tolist())
 
-        given_lines = {name: spline(control) for name, control in given["lines"].items()}
-        given_lines.update({name: np.array(line, float) for name, line in given["centre"].items()})   # with their corners
+        given_lines = {name: smoothed(geodesic(points)) for name, points in given["lines"].items()}
+        given_lines.update({name: geodesic(points) for name, points in given["centre"].items()})   # with their corners
         pairs = np.array(list(edge_count))
         pairs = pairs[support[pairs].all(1)]              # the supports one by one: the support vertices that hang together
         group = connected_components(coo_matrix((np.ones(len(pairs)), pairs.T), shape=(len(V), len(V))), directed=False)[1]
