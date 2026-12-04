@@ -11,6 +11,7 @@
 - `mcp_brg_tna_compas_drop_downs`: Drop downs
 - `mcp_brg_tna_compas_funnel_shell`: Funnel shell
 - `mcp_brg_tna_compas_lips`: Lips
+- `mcp_brg_tna_compas_oculus`: Oculus, a square vault on four corners with an opening
 
 ## Historical typologies
 
@@ -31,3 +32,6 @@
 - `mcp_brg_tna_compas_armadillo_network_in_stones`: Armadillo vault, step 7: the fitted network inside the stones, cut open
 - `mcp_brg_tna_compas_striatus_bridge`: Striatus bridge
 - `mcp_brg_tna_compas_striatus_skeleton`: Striatus from a skeleton
+- `mcp_brg_tna_compas_striatus_topologies`: Six other topologies from a skeleton: Y, X, star, H, ring 3, ring 4
+- `mcp_brg_tna_compas_striatus_blocks`: Striatus deck and balustrade blocks rebuilt on the thrust network
+- `mcp_brg_tna_compas_armadillo_courses_on_rhinovault`: The Armadillo courses and voussoirs on five RhinoVAULT examples
