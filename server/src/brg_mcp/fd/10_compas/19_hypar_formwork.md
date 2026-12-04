@@ -4,18 +4,18 @@ Source: Veenendaal, Block, "Design process for prototype concrete shells using a
 
 1. target shape: a hypar with straight edges, 1.8 m x 1.8 m x 1.2 m (Sect. 3.1). The shape optimization of Sect. 3.2 is left out: the target is given, as the caption of Fig. 7 allows.
 2. cable-net topology: cables along the principal directions, drawn as geodesics between their end points, and nodes where they cross (Sect. 3.3). 20 cables as in the paper; the ends of the two families alternate along the frame, so one cable ends at each point. Mesh width mean 23 cm (Table 2: 21 to 23 cm).
-3. cutting patterns: the standing cables are the seams, every other one, so the strips can be laid over the net without sliding down (Sect. 3.4). Each strip is triangulated, its new points put on the target, flattened, and subdivided again until the flat and the curved areas differ by less than 0.001 m2. The patterns are not shrunk for prestress, as in the paper (`compensate` does it if wanted).
+3. cutting patterns: the standing cables are the seams, every other one, so the strips can be laid over the net without sliding down (Sect. 3.4). Each face of a strip gets its minimal triangulation (no new points, the shortest diagonals: a quad is split on its shorter diagonal), and the triangles are flattened by least squares on their edge lengths. The patterns are not shrunk for prestress, as in the paper (`compensate` does it if wanted).
 4. target loads: tributary area of each node x 2.5 cm x 24 kN/m3 (Sect. 3.5).
 5. best fit: the force densities so that the net under the wet concrete takes the target shape (Sect. 3.6), by Gauss-Newton on the force densities with an exact Jacobian. A small weight on the force densities picks the smallest prestress that fits; force density at least 0.2 kN/m, so the arching cables stay taut.
 6. materialization: 2 mm stainless steel cable, E = 195 kN/mm2, strength 3.7 kN; unstressed lengths l0 = l / (1 + f / EA), Eq. (6) (Sect. 3.7). The script prints the cut length of each cable and the marks of its clamps.
 7. static analysis: the net with these cables and without the concrete, by dynamic relaxation with `compas_dr` (Sect. 3.8).
 8. external frame: the anchor forces it has to carry (Sect. 4.1).
 
-Result: patterns 3.684 m2 for a surface of 3.679 m2, edge strain within 1 %; deviation from the target mean 0.1 mm, max 0.8 mm; forces 0.12 to 0.46 kN after casting and 0.22 to 0.32 kN before, a smaller range, as in Fig. 13; 27 m of cable. The paper reports a strength of 13.5 x the largest force, here 8.0 x.
+Result: 6 patterns of 5 to 42 triangles, 3.690 m2 for a surface of 3.679 m2, edge strain within 0.8 %; deviation from the target mean 0.1 mm, max 0.8 mm; forces 0.12 to 0.46 kN after casting and 0.22 to 0.32 kN before, a smaller range, as in Fig. 13; 27 m of cable. The paper reports a strength of 13.5 x the largest force, here 8.0 x.
 
-The functions are general. Steps 1 and 2 need the target as a height field `surface(x, y)`. Steps 3 to 8 only need a mesh, its cables as lists of vertices and its anchors, so they run on any form-found net: on the HiLo net of `mcp_brg_fd_compas_hilo_pattern`, with the coarse net of 33 cables as seams, `strips` and `cutting_pattern` give 107 patterns, 151 m2, edge strain within 2.5 %.
+The functions are general. Steps 1 and 2 need the target as a height field `surface(x, y)`. Steps 3 to 8 only need a mesh, its cables as lists of vertices and its anchors, so they run on any form-found net: on the HiLo net of `mcp_brg_fd_compas_hilo_pattern`, with the coarse net of 33 cables as seams, `strips` and `cutting_pattern` give 107 patterns, 151 m2, edge strain within 1.4 %.
 
-Viewer: back row 1 target shape, 2 cable net, 4 target loads, 5 forces after casting, 7 forces before casting (blue low, red high); front row 3 the strips on the shell and the flat cutting patterns, as the branch of Fig. 7.
+Viewer, in the colours of the HiLo figures (one tint, the strips in two alternating shades, cables dark grey, frame black): back row 1 target shape, 2 cable net, 4 target loads, 5 forces after casting, 7 forces before casting (line width by force); front row 3 the strips on the shell and the flat cutting patterns, as the branch of Fig. 7.
 
 Tested with `compas 2.16.0`, `compas_fd 0.5.4`, `compas_dr 0.3.1`, `compas_viewer 2.0.2`, `scipy 1.18.1`.
 
@@ -231,11 +231,40 @@ def strips(mesh, seams):
     return groups
 
 
-def triangulate(mesh, faces, level, project=None):
-    """Step 3. The faces of a strip as triangles: a fan from each face centre, then split in four `level` times.
+def minimal_triangulation(points):
+    """Step 3. The triangulation of a polygon with the shortest total length of diagonals (dynamic programming).
 
-    project(points) moves new points onto the target surface; without it the net's faces are kept flat.
+    No new points: an n-gon gives n - 2 triangles, a quad is split on its shorter diagonal.
+    Returns triangles as triples of positions in the polygon.
     """
+    n = len(points)
+    p = np.asarray(points, float)
+    cost = np.zeros((n, n))
+    split = np.zeros((n, n), dtype=int)
+    for gap in range(2, n):
+        for i in range(n - gap):
+            j = i + gap
+            best = None
+            for k in range(i + 1, j):
+                c = cost[i, k] + cost[k, j]
+                c += np.linalg.norm(p[k] - p[i]) if k - i > 1 else 0.0
+                c += np.linalg.norm(p[j] - p[k]) if j - k > 1 else 0.0
+                if best is None or c < best:
+                    best, split[i, j] = c, k
+            cost[i, j] = best
+    triangles, todo = [], [(0, n - 1)]
+    while todo:
+        i, j = todo.pop()
+        if j - i < 2:
+            continue
+        k = split[i, j]
+        triangles.append((i, k, j))
+        todo += [(i, k), (k, j)]
+    return triangles
+
+
+def triangulate(mesh, faces):
+    """Step 3. The faces of a strip as triangles, each face by its minimal triangulation, on the nodes of the net only."""
     points, triangles, index = [], [], {}
     for face in faces:
         keys = mesh.face_vertices(face)
@@ -243,29 +272,9 @@ def triangulate(mesh, faces, level, project=None):
             if v not in index:
                 index[v] = len(points)
                 points.append(mesh.vertex_coordinates(v))
-        points.append(mesh.face_centroid(face))
-        c = len(points) - 1
-        triangles += [(index[a], index[b], c) for a, b in zip(keys, keys[1:] + keys[:1])]
-    points = np.array(points)
-    if project:
-        points[len(index) :] = project(points[len(index) :])
-    for _ in range(level):
-        middle, new = {}, []
-        extra = []
-        for a, b, c in triangles:
-            m = []
-            for u, v in ((a, b), (b, c), (c, a)):
-                k = (min(u, v), max(u, v))
-                if k not in middle:
-                    middle[k] = len(points) + len(extra)
-                    extra.append(0.5 * (points[u] + points[v]))
-                m.append(middle[k])
-            new += [(a, m[0], m[2]), (m[0], b, m[1]), (m[2], m[1], c), (m[0], m[1], m[2])]
-        extra = np.array(extra)
-        if project:
-            extra = project(extra)
-        points, triangles = np.vstack([points, extra]), new
-    return points, np.array(triangles), index
+        for i, j, k in minimal_triangulation(mesh.vertices_attributes("xyz", keys=keys)):
+            triangles.append((index[keys[i]], index[keys[j]], index[keys[k]]))
+    return np.array(points), np.array(triangles), index
 
 
 def area(points, triangles):
@@ -306,17 +315,11 @@ def flatten(points, triangles):
     return uv, strain
 
 
-def cutting_pattern(mesh, faces, project=None, tol=1e-3, levels=4):
-    """Step 3. Subdivide a strip until its flattened area and its doubly curved area differ by less than tol (m2)."""
-    previous = None
-    for level in range(levels + 1):
-        points, triangles, index = triangulate(mesh, faces, level, project)
-        uv, strain = flatten(points, triangles)
-        a3, a2 = area(points, triangles), area(uv, triangles)
-        if previous is not None and abs(a2 - previous) < tol and abs(a2 - a3) < tol:
-            break
-        previous = a2
-    return points, triangles, uv, strain, index, level
+def cutting_pattern(mesh, faces):
+    """Step 3. The cutting pattern of a strip: its faces minimally triangulated and flattened."""
+    points, triangles, index = triangulate(mesh, faces)
+    uv, strain = flatten(points, triangles)
+    return points, triangles, uv, strain, index
 
 
 def compensate(uv, shrink):
@@ -366,13 +369,14 @@ print("   mesh width (cm): mean {:.0f}, min {:.0f}, max {:.0f}, st. dev. {:.0f}"
 
 # 3. cutting patterns: the standing cables are the seams, every other one, so the strips cannot slide down
 seams = cables_a[::2]
-patterns = []
+patterns, patterns_index = [], []
 for faces in strips(mesh, seams):
-    points, triangles, uv, strain, index, level = cutting_pattern(mesh, faces, project=project)
+    points, triangles, uv, strain, index = cutting_pattern(mesh, faces)
     patterns.append((faces, points, triangles, compensate(uv, 0.0), strain))
+    patterns_index.append(index)
     print(
-        "3. pattern: {:.3f} m2 curved, {:.3f} m2 flat, {} subdivisions, edge strain {:.2%} to {:.2%}".format(
-            area(points, triangles), area(uv, triangles), level, strain.min(), strain.max()
+        "3. pattern: {} triangles, {:.3f} m2 curved, {:.3f} m2 flat, edge strain {:.2%} to {:.2%}".format(
+            len(triangles), area(points, triangles), area(uv, triangles), strain.min(), strain.max()
         )
     )
 print("   {} patterns, fabric {:.3f} m2".format(len(patterns), sum(area(p[3], p[2]) for p in patterns)))
@@ -420,17 +424,20 @@ reactions = -np.asarray(after.residuals)[fixed]
 print("8. frame: largest anchor force {:.3f} kN, vertical reactions together {:.3f} kN".format(np.linalg.norm(reactions, axis=1).max(), abs(reactions[:, 2].sum())))
 
 # ==============================================================================
-# Viewer: the steps of Fig. 7 side by side.
-# Back row, the main line: 1 target shape, 2 cable net, 4 target loads, 5 forces after casting, 7 forces before casting.
-# Front row, the branch: 3 the strips on the shell under the net, and the flat cutting patterns next to them.
-# Forces from blue (low) to red (high).
+# Viewer, in the colours of the HiLo figures: the strips in two alternating shades of one tint, cables dark grey,
+# the frame black, forces as line widths. Back row, the main line of Fig. 7: 1 target shape, 2 cable net, 4 target loads,
+# 5 forces after casting, 7 forces before casting. Front row, the branch: 3 the strips on the shell and flat.
 # ==============================================================================
 
-grey, dark = Color.from_hex("#e6e6e6"), Color.from_hex("#3c3c3c")
-tint = [Color.from_hex(c) for c in ("#efe3cc", "#cddcf0", "#d1e8cf", "#e0d3ee", "#f2cfcb", "#d8ecec")]
-cmap = ColorMap.from_three_colors(Color.from_hex("#2a6fdb"), Color.from_hex("#f2c14e"), Color.from_hex("#d62828"))
-fmin, fmax = min(f_after.min(), f_before.min()), max(f_after.max(), f_before.max())
+tint = Color.from_hex("#cddcf0")
+shades = [tint, Color(*(0.86 * np.array(tint.rgb)))]
+dark = Color.from_hex("#3c3c3c")
+strip_of = {face: k for k, (faces, *_) in enumerate(patterns) for face in faces}
+facecolor = {face: shades[strip_of[face] % 2] for face in mesh.faces()}
+frame_edges = [edge for edge in mesh.edges_on_boundary()]
+fmax = max(f_after.max(), f_before.max())
 gap = 3.0
+front = -1.2 * gap
 
 
 def placed(xyz, dx, dy, angle=pi / 6):
@@ -448,14 +455,18 @@ def net_mesh(xyz, dx, dy):
     return copy
 
 
-def add_net(xyz, dx, dy, forces=None, name=None):
-    """The net as an opaque mesh, cables dark grey or coloured by force, frame black."""
+def add_net(xyz, dx, dy, name, cables=True, forces=None, faces=None):
+    """The net as opaque faces, its cables dark grey (wider for a larger force) and its frame black."""
     copy = net_mesh(xyz, dx, dy)
-    edgecolor = {edge: Color.black() for edge in copy.edges()}
-    for (u, v), f in zip(edges, forces if forces is not None else [None] * len(edges)):
-        edge = (u, v) if copy.has_edge((u, v)) else (v, u)
-        edgecolor[edge] = dark if f is None else cmap((f - fmin) / (fmax - fmin))
-    viewer.scene.add(copy, name=name, facecolor=grey, edgecolor=edgecolor, linewidth=3, show_points=False)
+    viewer.scene.add(copy, name=name, facecolor=faces or tint, show_lines=False, show_points=False)
+    group = viewer.scene.add_group(name=name + ": lines")
+    if cables:
+        for k, (u, v) in enumerate(edges):
+            width = 1.5 if forces is None else 1.0 + 4.0 * forces[k] / fmax
+            group.add(Polyline(copy.vertices_attributes("xyz", keys=[u, v])), linecolor=dark, linewidth=width)
+    for u, v in frame_edges:
+        group.add(Polyline(copy.vertices_attributes("xyz", keys=[u, v])), linecolor=Color.black(), linewidth=4)
+    return copy, group
 
 
 viewer = Viewer()
@@ -467,45 +478,43 @@ viewer.renderer.camera.position = [2 * gap, -0.6 * gap - 7.5, 5.2]
 # 1. target shape
 shell = Mesh.from_meshgrid(dx=w, nx=24)
 for vertex in shell.vertices():
-    shell.vertex_attributes(vertex, "xyz", project([shell.vertex_coordinates(vertex)])[0].tolist())
-for vertex in shell.vertices():
-    shell.vertex_attributes(vertex, "xyz", placed([shell.vertex_coordinates(vertex)], 0, 0)[0])
+    shell.vertex_attributes(vertex, "xyz", placed(project([shell.vertex_coordinates(vertex)]), 0, 0)[0])
 outline = [[x, y, float(surface(np.array([x]), np.array([y]))[0])] for x, y in boundary + boundary[:1]]
-viewer.scene.add(shell, name="1 target shape", facecolor=grey, linecolor=Color.from_hex("#c8c8c8"), linewidth=1, show_points=False)
-viewer.scene.add(Polyline(placed(outline, 0, 0)), linecolor=Color.black(), linewidth=3)
+viewer.scene.add(shell, name="1 target shape", facecolor=tint, show_lines=False, show_points=False)
+viewer.scene.add(Polyline(placed(outline, 0, 0)), linecolor=Color.black(), linewidth=4)
 
 # 2. cable net
-add_net(target, gap, 0, name="2 cable net")
-front = -1.2 * gap
+add_net(target, gap, 0, "2 cable net")
 
-# 3. cutting patterns: the strips on the shell, the seams black, and the flat patterns
+# 3. cutting patterns: the strips on the shell, the seams dark grey, and the flat patterns with their frame edges black
+copy, group = add_net(target, gap, front, "3 strips", cables=False, faces=facecolor)
+for seam in seams:
+    group.add(Polyline(copy.vertices_attributes("xyz", keys=seam)), linecolor=dark, linewidth=2)
+on_frame = {frozenset(edge) for edge in frame_edges}
 x0 = 1.6 * gap
 for k, (faces, points, triangles, uv, strain) in enumerate(patterns):
-    strip = Mesh.from_vertices_and_faces(placed(points, gap, front), triangles.tolist())
-    viewer.scene.add(strip, name="3 strip {}".format(k), facecolor=tint[k % len(tint)], show_lines=False, show_points=False)
-    # the flat pattern, its long side along y, next to the previous one
+    # the flat pattern upright, its long side vertical, next to the previous one
     uv = uv - uv.mean(axis=0)
     _, vectors = np.linalg.eigh(np.cov(uv.T))
     uv = uv @ vectors[:, [0, 1]]
     uv[:, 0] += x0 - uv[:, 0].min()
     x0 = uv[:, 0].max() + 0.08
-    flat = Mesh.from_vertices_and_faces([[x, front, y] for x, y in uv], triangles.tolist())  # upright, facing the camera
-    viewer.scene.add(flat, name="3 pattern {}".format(k), facecolor=tint[k % len(tint)], show_lines=False, show_points=False)
+    flat = Mesh.from_vertices_and_faces([[x, front, y] for x, y in uv], triangles.tolist())
+    viewer.scene.add(flat, name="3 pattern {}".format(k), facecolor=shades[k % 2], show_lines=False, show_points=False)
+    vertex_of = {i: v for v, i in patterns_index[k].items()}
     for u, v in flat.edges_on_boundary():
-        viewer.scene.add(Polyline(flat.vertices_attributes("xyz", keys=[u, v])), linecolor=Color.black(), linewidth=2)
-for seam in seams:
-    viewer.scene.add(Polyline(placed([target[index[v]] for v in seam], gap, front)), linecolor=Color.black(), linewidth=3)
-viewer.scene.add(Polyline(placed(outline, gap, front)), linecolor=Color.black(), linewidth=3)
+        black = frozenset((vertex_of[u], vertex_of[v])) in on_frame
+        viewer.scene.add(Polyline(flat.vertices_attributes("xyz", keys=[u, v])), linecolor=Color.black() if black else dark, linewidth=4 if black else 2)
 
-# 4. target loads: a vertical line under each free node, 1 m per kN
-add_net(target, 2 * gap, 0, name="4 target loads")
+# 4. target loads: a dark grey line under each free node, 10 m per kN
+copy, group = add_net(target, 2 * gap, 0, "4 target loads")
 for vertex in nodes:
     if vertex not in anchored:
-        x, y, z = placed([target[index[vertex]]], 2 * gap, 0)[0]
-        viewer.scene.add(Polyline([[x, y, z], [x, y, z + 10 * loads[vertex]]]), linecolor=Color.from_hex("#2a6fdb"), linewidth=2)
+        x, y, z = copy.vertex_coordinates(vertex)
+        group.add(Polyline([[x, y, z], [x, y, z + 10 * loads[vertex]]]), linecolor=dark, linewidth=1.5)
 
-# 5. after casting and 7. before casting
-add_net(after.vertices, 3 * gap, 0, f_after, name="5 after casting")
-add_net(before.xyz, 4 * gap, 0, f_before, name="7 before casting")
+# 5. after casting and 7. before casting: line width by force
+add_net(after.vertices, 3 * gap, 0, "5 after casting", forces=f_after)
+add_net(before.xyz, 4 * gap, 0, "7 before casting", forces=f_before)
 viewer.show()
 ```
