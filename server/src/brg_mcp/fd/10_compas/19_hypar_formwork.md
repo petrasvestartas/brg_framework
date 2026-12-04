@@ -15,12 +15,15 @@ Result: 6 patterns of 5 to 42 triangles, 3.690 m2 for a surface of 3.679 m2, edg
 
 The functions are general. Steps 1 and 2 need the target as a height field `surface(x, y)`. Steps 3 to 8 only need a mesh, its cables as lists of vertices and its anchors, so they run on any form-found net: on the HiLo net of `mcp_brg_fd_compas_hilo_pattern`, with the coarse net of 33 cables as seams, `strips` and `cutting_pattern` give 107 patterns, 151 m2, edge strain within 1.4 %.
 
-Viewer, as the HiLo strips figures: the hypar cut into strips and the strips unrolled next to it, on a board square to the view (parallel projection, true size); strips in two alternating shades, seams dark grey, the frame black. The other steps print their numbers.
+Viewer: the session viewer of the CAS website (WebGPU, in the browser: https://brg-teaching.github.io/Teaching/CAS/website/session-viewer/), opened with the scene in the link. It shows the hypar cut into strips and the strips unrolled next to it, on a board square to its iso view; strips in two alternating shades, seams dark grey, the frame black. In a browser without WebGPU, set `SESSION = False` to see the same in `compas_viewer`. The other steps print their numbers.
 
-Tested with `compas 2.16.0`, `compas_fd 0.5.4`, `compas_dr 0.3.1`, `compas_viewer 2.0.2`, `scipy 1.18.1`.
+Tested with `compas 2.16.0`, `compas_fd 0.5.4`, `compas_dr 0.3.1`, `compas_viewer 2.0.2`, `scipy 1.18.1`, `session-py 0.310.0`.
 
 ```python
 from math import pi
+
+import base64
+import webbrowser
 
 import numpy as np
 from compas.colors import Color
@@ -31,6 +34,11 @@ from compas_dr.numdata import InputData
 from compas_dr.solvers import dr_numpy
 from compas_fd.solvers import fd_numpy
 from compas_viewer import Viewer
+from session_py import Color as SessionColor
+from session_py import Mesh as SessionMesh
+from session_py import Point as SessionPoint
+from session_py import Polyline as SessionPolyline
+from session_py import Session
 from scipy.optimize import least_squares
 from scipy.optimize import lsq_linear
 from scipy.sparse import lil_matrix
@@ -424,13 +432,13 @@ reactions = -np.asarray(after.residuals)[fixed]
 print("8. frame: largest anchor force {:.3f} kN, vertical reactions together {:.3f} kN".format(np.linalg.norm(reactions, axis=1).max(), abs(reactions[:, 2].sum())))
 
 # ==============================================================================
-# Viewer, as the HiLo strips figures: the hypar cut into strips, and the strips unrolled on a board square to the view.
+# Session viewer (WebGPU, in the browser): the hypar cut into strips, and the strips unrolled next to it.
 # Strips in two alternating shades of one tint, seams dark grey, the frame black.
+# Without WebGPU, set SESSION = False to see the same in compas_viewer.
 # ==============================================================================
 
-tint = Color.from_hex("#cddcf0")
-shades = [tint, Color(*(0.86 * np.array(tint.rgb)))]
-dark = Color.from_hex("#3c3c3c")
+SESSION = True
+tint, shade = (0.80, 0.86, 0.94), (0.69, 0.74, 0.81)
 strip_of = {face: k for k, (faces, *_) in enumerate(patterns) for face in faces}
 on_frame = {frozenset(edge) for edge in mesh.edges_on_boundary()}
 
@@ -447,38 +455,19 @@ def pieces(loop, keep):
     return out
 
 
-def placed(xyz, angle=pi / 6):
-    """Points turned about the centre of the plan, a low corner to the front as in Fig. 7."""
-    c, s = np.cos(angle + pi / 4), np.sin(angle + pi / 4)
-    return [[c * (x - w / 2) + s * (y - w / 2), -s * (x - w / 2) + c * (y - w / 2), z] for x, y, z in xyz]
-
-
-shown = mesh.copy()
-for vertex in shown.vertices():
-    shown.vertex_attributes(vertex, "xyz", placed([mesh.vertex_coordinates(vertex)])[0])
-target_point = np.array([1.3, 0.0, 0.3])
-position = target_point + [0.0, -4.1, 2.85]
-look = (target_point - position) / np.linalg.norm(target_point - position)
-right = np.cross(look, [0.0, 0.0, 1.0])
-right /= np.linalg.norm(right)
-up = np.cross(right, look)
-
-viewer = Viewer()
-viewer.config.renderer.show_grid = False
-viewer.renderer.view = "ortho"  # parallel projection: the board shows the patterns at their true size
-viewer.renderer.camera.target = target_point.tolist()
-viewer.renderer.camera.position = position.tolist()
-
-# the hypar cut into strips, the seams dark grey and the frame black
-viewer.scene.add(shown, name="strips", facecolor={face: shades[strip_of[face] % 2] for face in mesh.faces()}, show_lines=False, show_points=False)
+# what to draw: (points, triangles, colour) for the faces and (points, colour, width) for the lines
+faces_to_draw, lines_to_draw = [], []
+for k, (faces, points, triangles, uv, strain) in enumerate(patterns):
+    faces_to_draw.append((points, triangles, tint if k % 2 == 0 else shade))
 for seam in seams:
-    viewer.scene.add(Polyline(shown.vertices_attributes("xyz", keys=seam)), linecolor=dark, linewidth=2)
-loop = shown.vertices_on_boundaries()[0]
-viewer.scene.add(Polyline(shown.vertices_attributes("xyz", keys=loop + loop[:1])), linecolor=Color.black(), linewidth=4)
-
-# the unrolled strips, upright and side by side, on a board to the right of the hypar, square to the view
-xyz = np.array(shown.vertices_attributes("xyz"))
-corner = ((xyz @ right).max() + 0.4) * right + ((xyz @ up).min()) * up + np.mean(xyz @ look) * look
+    lines_to_draw.append((mesh.vertices_attributes("xyz", keys=seam), (0.24, 0.24, 0.24), 2.0))
+loop = mesh.vertices_on_boundaries()[0]
+lines_to_draw.append((mesh.vertices_attributes("xyz", keys=loop + loop[:1]), (0.0, 0.0, 0.0), 4.0))
+# the unrolled strips side by side, upright, on a board square to the iso view of the session viewer,
+# to the right of the hypar: right and up are the screen directions of that view
+right, up = np.array([0.88, -0.47, 0.0]), np.array([0.235, 0.44, 0.866])
+xyz = np.array(mesh.vertices_attributes("xyz"))
+corner = ((xyz @ right).max() + 0.3) * right + (xyz @ up).min() * up
 x0 = 0.0
 for k, (faces, points, triangles, uv, strain) in enumerate(patterns):
     uv = uv - uv.mean(axis=0)
@@ -486,12 +475,33 @@ for k, (faces, points, triangles, uv, strain) in enumerate(patterns):
     uv = uv @ vectors  # the long side upright
     uv -= [uv[:, 0].min() - x0, uv[:, 1].min()]
     x0 = uv[:, 0].max() + 0.1
-    flat = Mesh.from_vertices_and_faces([(corner + u * right + v * up).tolist() for u, v in uv], triangles.tolist())
-    viewer.scene.add(flat, name="pattern {}".format(k), facecolor=shades[k % 2], show_lines=False, show_points=False)
+    flat = np.array([corner + x * right + y * up for x, y in uv])
+    faces_to_draw.append((flat, triangles, tint if k % 2 == 0 else shade))
     vertex_of = {i: v for v, i in patterns_index[k].items()}
-    loop = flat.vertices_on_boundaries()[0]
+    boundary_loop = Mesh.from_vertices_and_faces(flat.tolist(), triangles.tolist()).vertices_on_boundaries()[0]
     for black in (False, True):
-        for piece in pieces(loop, lambda u, v: (frozenset((vertex_of[u], vertex_of[v])) in on_frame) == black):
-            viewer.scene.add(Polyline(flat.vertices_attributes("xyz", keys=piece)), linecolor=Color.black() if black else dark, linewidth=4 if black else 2)
-viewer.show()
+        for piece in pieces(boundary_loop, lambda u, v: (frozenset((vertex_of[u], vertex_of[v])) in on_frame) == black):
+            lines_to_draw.append((flat[piece].tolist(), (0.0, 0.0, 0.0) if black else (0.24, 0.24, 0.24), 4.0 if black else 2.0))
+
+if SESSION:
+    session = Session("hypar_formwork")
+    for points, triangles, color in faces_to_draw:
+        face_mesh = SessionMesh.from_vertices_and_faces([SessionPoint(*map(float, p)) for p in points], triangles.tolist())
+        face_mesh.set_facecolors([SessionColor(*color)] * len(triangles))
+        face_mesh.set_linecolors([SessionColor(*color)] * face_mesh.number_of_edges(), [0.0] * face_mesh.number_of_edges())
+        session.add_mesh(face_mesh, None)
+    for points, color, width in lines_to_draw:
+        polyline = SessionPolyline([SessionPoint(*map(float, p)) for p in points])
+        polyline.linecolor, polyline.width = SessionColor(*color), width
+        session.add_polyline(polyline, None)
+    payload = base64.b64encode(session.pb_dumps()).decode("ascii")
+    webbrowser.open("https://brg-teaching.github.io/Teaching/CAS/website/session-viewer/?scene=notebook.yaml&data=off&live=off#session=" + payload)
+else:
+    viewer = Viewer()
+    viewer.config.renderer.show_grid = False
+    for points, triangles, color in faces_to_draw:
+        viewer.scene.add(Mesh.from_vertices_and_faces(np.asarray(points).tolist(), triangles.tolist()), facecolor=Color(*color), show_lines=False, show_points=False)
+    for points, color, width in lines_to_draw:
+        viewer.scene.add(Polyline(points), linecolor=Color(*color), linewidth=width)
+    viewer.show()
 ```
