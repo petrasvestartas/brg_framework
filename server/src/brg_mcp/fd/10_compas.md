@@ -21,6 +21,12 @@
 - `mcp_brg_fd_compas_convertible_wave`: Convertible wave
 - `mcp_brg_fd_compas_curve_constraints`: Curve constraints
 
+## Force density basics
+
+- `mcp_brg_fd_compas_diagonal_net`: Diagonal net, four ratios of edge to interior force density
+- `mcp_brg_fd_compas_saddle_to_dome`: Saddle to dome, the diagonal net under growing loads
+- `mcp_brg_fd_compas_interpolated_force_densities`: Interpolated force densities, a net on ten anchors steered by five values
+
 ## BRG prototypes
 
 - `mcp_brg_fd_compas_hilo_roof`: HiLo roof cable net
