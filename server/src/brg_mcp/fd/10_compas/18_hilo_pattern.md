@@ -6,7 +6,7 @@ Sources: Veenendaal, Bakker, Block, "Structural design of the cable-net and fabr
 
 From the HiLo roof example: the 998 nodes, 898 faces and 98 cables of the built net (17 spine, 43 radial, 38 ring), its five singular nodes and its 198 anchors.
 
-Derived here: the five patches. The main ties are the pieces of the spine cables between the singular nodes and the high points (the pieces that run into a support ring are left out); they cut the faces into nine regions, and the four that touch no support join the neighbour with the longest shared border: 312, 168, 130, 152 and 136 faces, around the south ring (-0.540 m), the west ring (+2.294 m) and the three steel towers (+4.020 m). The coarse net keeps all 17 spine cables and every third radial and ring cable, evenly spaced in each run of neighbouring cables: 33 cables, 272 nodes of which 74 inside, straight between their crossings and anchored at the built boundary.
+Derived here: the five patches, one fan around each support. The main ties are the pieces of the spine cables between the singular nodes and the high points (the pieces that run into a support ring are left out); they cut the faces into nine regions, and the four that touch no support join the neighbour with the longest shared border. From every side of a support ring a straight strip of faces runs out, each face left across the side opposite the one it was entered across, and a face that no strip of its own patch reaches joins the patch whose strips run on into it: 8 faces next to the two nodes where five cables meet move from the west patch and the patch of the east tower to the south patch, so that every patch can be cut into straight strips (`mcp_brg_fd_compas_hilo_strips`). This gives 320 faces around the south ring (-0.540 m), 166 around the west ring (+2.294 m), and 152, 136 and 124 around the three steel towers (+4.020 m), from west to east; where the strips of a patch end, its border follows the cables in short steps. The coarse net keeps all 17 spine cables and every third radial and ring cable, evenly spaced in each run of neighbouring cables: 33 cables, 272 nodes of which 74 inside, straight between their crossings and anchored at the built boundary.
 
 Inferred, not in the files: the coarse net is the built net with cables left out, at the positions of the built nodes; the coarse nets of the design stage are not in the archive.
 
@@ -342,8 +342,10 @@ for _ in range(5):
 dz = 1000 * result.vertices[len(anchors) :, 2] - np.array(target)
 print(f"full net: {len(xyz)} nodes, {sum(map(len, cables.values()))} cables, height deviation from the model RMS {np.sqrt(np.mean(dz**2)):.1f} mm")
 
-# 8. the five patches: the main ties, the spine between the singular nodes and the high points, cut the faces into regions;
-#    a region that touches no support ring joins the neighbour it shares the longest border with
+# 8. the five patches, one fan around each support: the main ties, the spine between the singular nodes and the high points, cut the faces
+#    into regions, and a region that touches no support ring joins the neighbour it shares the longest border with. From every side of a
+#    support ring a straight strip of faces runs out, each face left across the side opposite the one it was entered across; a face that
+#    no strip of its own patch reaches joins the patch whose strips run on into it, so that every patch is cut into straight strips
 na = len(anchors)
 singular = {vertex for vertex in mesh.vertices() if vertex >= na and mesh.vertex_degree(vertex) != 4}
 supports = {i for i, (x, y, z) in enumerate(anchors) if z in (-540, 2294, 4020)}
@@ -392,7 +394,59 @@ while True:
 centre = {p: np.mean([anchors[vertex] for vertex in touches[p]], axis=0) / 1000 for p in touches}
 order = sorted(touches, key=lambda p: (centre[p][2], centre[p][0]))  # by the height of the support, then from west to east
 patch = {face: order.index(p) for face, p in patch.items()}
-borders = [tie for tie in ties if len({patch[face] for face in mesh.edge_faces((tie[0], tie[1]))}) == 2]
+rings = [touches[p] for p in order]
+
+
+def sides(face):
+    vertices = mesh.face_vertices(face)
+    return [frozenset((vertices[i], vertices[(i + 1) % 4])) for i in range(4)]
+
+
+def straight(face, side):
+    """the faces of a straight strip from face, entered across side: each face is left across the side opposite the one it was entered across"""
+    while face is not None:
+        yield face
+        quad = sides(face)
+        side = quad[(quad.index(side) + 2) % 4]
+        a, b = mesh.edge_faces(tuple(side))
+        face = b if a == face else a
+
+
+starts = [sorted([(face, side) for face in mesh.faces() for side in sides(face) if side <= ring], key=lambda start: min(start[1])) for ring in rings]
+reached = set()
+for p in range(5):
+    for start in starts[p]:
+        for face in straight(*start):
+            if patch[face] != p:
+                break
+            reached.add(face)
+for p in range(5):
+    for start in starts[p]:
+        for face in straight(*start):
+            if patch[face] != p and face in reached:
+                break
+            patch[face] = p
+
+
+def pieces(nodes, keep):
+    """the runs of segments of a chain of nodes that pass the test keep"""
+    out = []
+    for u, v in zip(nodes, nodes[1:]):
+        if keep(u, v):
+            if out and out[-1][-1] == u:
+                out[-1].append(v)
+            else:
+                out.append([u, v])
+    return out
+
+
+def between_patches(u, v):
+    a, b = mesh.edge_faces((u, v))
+    return a is not None and b is not None and patch[a] != patch[b]
+
+
+borders = [piece for group in cables.values() for nodes, q in group for piece in pieces(nodes, between_patches)]
+print(f"{len(patch) - len(reached)} faces that no straight strip of their own patch reaches join the patch whose strips run on into them")
 for i, p in enumerate(order):
     x, y, z = centre[p]
     print(f"patch {i + 1}: {list(patch.values()).count(i)} faces, support at x {x:.2f} m, y {y:.2f} m, z {z:+.3f} m")

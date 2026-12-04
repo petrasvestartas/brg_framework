@@ -1,18 +1,18 @@
-HiLo strips, fd_hilo_strips.py: the five patches of the cable net of the NEST HiLo roof (ETH Zurich, 2021) cut into strips one face wide, along the cables that run into their supports, and every strip unrolled flat, the way the roof membrane of HiLo was cut into developable strips.
+HiLo strips, fd_hilo_strips.py: the five patches of the cable net of the NEST HiLo roof (ETH Zurich, 2021), each a fan of straight strips one face wide that run out of its support, and every strip unrolled flat on its minimal triangulation, the way the roof membrane of HiLo was cut into developable strips.
 
 The script repeats steps 1 to 8 of `mcp_brg_fd_compas_hilo_pattern` (the net under the wet concrete of `mcp_brg_fd_compas_hilo_roof`, and its five patches), so it is one file.
 
 Sources: the cutting pattern of the HiLo roof membrane, `Roof-Membrane_ROK/1072_210223_HiLo_Dachhaut Schnittmuster_V2.3dm` (February 2021) in the CAD archive of the project: 62 developable pieces (layers `Contec_Abwickelbar::Abwickelbar_01` and `_02`), radial strips named V that run out of the funnels of the supports and pieces named H between them, and 9 roof edge segments, joined along 378 workshop and 121 site weld lines. For the net and its patches, the sources of `mcp_brg_fd_compas_hilo_pattern`.
 
-From the HiLo pattern example: the 998 nodes, 898 quads and 98 cables of the built net under the wet concrete, and its five patches of 312, 168, 152, 136 and 130 faces, ordered by the height of their support, then from west to east.
+From the HiLo pattern example: the 998 nodes, 898 quads and 98 cables of the built net under the wet concrete, and its five patches of 320, 166, 152, 136 and 124 faces, ordered by the height of their support, then from west to east. Each patch is a fan of straight strips: 8 faces next to the two nodes where five cables meet, which the main ties leave in the west patch and in the patch of the east tower, are reached by no strip of those patches; the strips of the south patch run on into them, so they join the south patch.
 
-Derived here: the strips. In each patch, the cables that run into its support ring are seams, and in every quad the side opposite a seam is a seam too, which carries the seams across the cables that do not reach the support; the faces between the seams are joined into strips one face wide. Next to two patch borders a few faces have seams on all four sides; they are joined among themselves in the one direction that leaves the fewest pieces. A strip one face wide has no inner nodes, so it unrolls without stretching: each quad is split along its shorter diagonal and the triangles are laid flat one after another, each keeping its three edge lengths.
+Derived here: the strips. From every side of a support ring a straight strip of faces runs out, each face left across the side opposite the one it was entered across, up to the anchored boundary or the next patch: 95 strips, 26, 18, 19, 17 and 15 per patch, and every face in exactly one of them, so no pieces are left over. A strip one face wide has no inner nodes, so it unrolls without stretching: it is unrolled on its minimal triangulation, each quad split along its shorter diagonal with no points added, and the triangles laid flat one after another, each keeping its three edge lengths. The script also checks that the net is welded: no two nodes at one point (the closest two are 75 mm apart), and the only naked edges are the 198 of the anchored boundary.
 
-Result: 98 strips, 26, 19, 19, 17 and 17 per patch; unrolled, every edge keeps its length (largest change 1e-11 mm) and no strip overlaps itself; 151 m² of membrane, laid out in two rows of 40.5 m by 16.7 m.
+Result: 95 strips of 1796 triangles; unrolled, every edge keeps its length (largest change 1e-11 mm) and no two triangles overlap; 151 m² of membrane, laid out in two rows of 39.1 m by 17.4 m. Next to the two nodes where five cables meet, the strips turn by up to 21°, as the cables of the net do there.
 
-Inferred, not in the files: the strips follow the cables of the net. The archive keeps the pieces of the membrane but not how they were drawn, and its 62 pieces are fewer and larger than these 98 strips. For cutting patterns along seams of your choice, refined until the flat and the curved areas agree, see `mcp_brg_fd_compas_hypar_formwork`.
+Inferred, not in the files: the strips follow the cables of the net. The archive keeps the pieces of the membrane but not how they were drawn, and its 62 pieces are fewer and larger than these 95 strips. For cutting patterns along seams of your choice, refined until the flat and the curved areas agree, see `mcp_brg_fd_compas_hypar_formwork`.
 
-Viewer: the net cut into strips, in two alternating shades of each patch's tint, the seams dark grey, the patch borders and the anchored boundary black; below it the unrolled strips, upright with the support end down, each patch's strips in order around its support, on a board square to the view so that they show at their true size (the figures of the HiLo strips slide of the CAS course).
+Viewer: the net cut into strips, in two alternating bright yellows (#ffe14d and #ffbf00) in each patch, the seams between the strips dark grey, the patch borders and the anchored boundary black; below it the unrolled strips with the dark grey edges of their triangles, upright with the support end down, each patch's strips in order along its support, on a board square to the view so that they show at their true size (the figures of the HiLo strips slide of the CAS course).
 
 Tested with `compas 2.16.0`, `compas_fd 0.5.4`, `compas_viewer 2.0.2`.
 
@@ -341,8 +341,10 @@ for _ in range(5):
 dz = 1000 * result.vertices[len(anchors) :, 2] - np.array(target)
 print(f"full net: {len(xyz)} nodes, {sum(map(len, cables.values()))} cables, height deviation from the model RMS {np.sqrt(np.mean(dz**2)):.1f} mm")
 
-# 8. the five patches: the main ties, the spine between the singular nodes and the high points, cut the faces into regions;
-#    a region that touches no support ring joins the neighbour it shares the longest border with
+# 8. the five patches, one fan around each support: the main ties, the spine between the singular nodes and the high points, cut the faces
+#    into regions, and a region that touches no support ring joins the neighbour it shares the longest border with. From every side of a
+#    support ring a straight strip of faces runs out, each face left across the side opposite the one it was entered across; a face that
+#    no strip of its own patch reaches joins the patch whose strips run on into it, so that every patch is cut into straight strips
 na = len(anchors)
 singular = {vertex for vertex in mesh.vertices() if vertex >= na and mesh.vertex_degree(vertex) != 4}
 supports = {i for i, (x, y, z) in enumerate(anchors) if z in (-540, 2294, 4020)}
@@ -391,21 +393,7 @@ while True:
 centre = {p: np.mean([anchors[vertex] for vertex in touches[p]], axis=0) / 1000 for p in touches}
 order = sorted(touches, key=lambda p: (centre[p][2], centre[p][0]))  # by the height of the support, then from west to east
 patch = {face: order.index(p) for face, p in patch.items()}
-borders = [tie for tie in ties if len({patch[face] for face in mesh.edge_faces((tie[0], tie[1]))}) == 2]
-for i, p in enumerate(order):
-    x, y, z = centre[p]
-    print(f"patch {i + 1}: {list(patch.values()).count(i)} faces, support at x {x:.2f} m, y {y:.2f} m, z {z:+.3f} m")
-
-
-# 9. the strips: in every patch, the faces between neighbouring cables that run into its support ring. These cables are the seams;
-#    in a quad the side opposite a seam is a seam too, which carries the seams across the cables that do not reach the support
 rings = [touches[p] for p in order]
-seams = [set() for _ in rings]
-for group in cables.values():
-    for nodes, q in group:
-        for p, ring in enumerate(rings):
-            if nodes[0] in ring or nodes[-1] in ring:
-                seams[p].update(frozenset(edge) for edge in zip(nodes, nodes[1:]))
 
 
 def sides(face):
@@ -413,92 +401,90 @@ def sides(face):
     return [frozenset((vertices[i], vertices[(i + 1) % 4])) for i in range(4)]
 
 
-grown = True
-while grown:
-    grown = False
-    for face in mesh.faces():
-        quad, seam = sides(face), seams[patch[face]]
-        for i in range(4):
-            if quad[i] in seam and quad[(i + 2) % 4] not in seam:
-                seam.add(quad[(i + 2) % 4])
-                grown = True
-strip = {face: face for face in mesh.faces()}
-
-
-def root(face):
-    while strip[face] != face:
-        strip[face] = strip[strip[face]]
-        face = strip[face]
-    return face
-
-
-for edge in mesh.edges():
-    a, b = mesh.edge_faces(edge)
-    if a is not None and b is not None and patch[a] == patch[b] and frozenset(edge) not in seams[patch[a]]:
-        strip[root(a)] = root(b)
-
-# next to two patch borders both directions of a quad lead into the support and all four sides are seams;
-# these faces are joined among themselves, in the one direction that leaves the fewest pieces
-stuck = {face for face in mesh.faces() if all(side in seams[patch[face]] for side in sides(face))}
-while stuck:
-    start = min(stuck)
-    block, todo = set(), [start]
-    while todo:
-        face = todo.pop()
-        if face not in block:
-            block.add(face)
-            todo += [other for other in mesh.face_neighbors(face) if other in stuck and patch[other] == patch[face]]
-    stuck -= block
-    best = None
-    for first in (0, 1):
-        across = {start: {sides(start)[first], sides(start)[first + 2]}}  # the two sides a face is joined across
-        todo = [start]
-        while todo:
-            face = todo.pop()
-            for other in mesh.face_neighbors(face):
-                if other in block and other not in across:
-                    shared = frozenset(set(mesh.face_vertices(face)) & set(mesh.face_vertices(other)))
-                    i = sides(other).index(shared)
-                    pair = {sides(other)[i], sides(other)[(i + 2) % 4]}
-                    across[other] = pair if shared in across[face] else set(sides(other)) - pair
-                    todo.append(other)
-        links = {side for face in block for side in across[face] if all(other in block and side in across[other] for other in mesh.edge_faces(tuple(side)))}
-        if best is None or len(links) > len(best):
-            best = links
-    for side in best:
+def straight(face, side):
+    """the faces of a straight strip from face, entered across side: each face is left across the side opposite the one it was entered across"""
+    while face is not None:
+        yield face
+        quad = sides(face)
+        side = quad[(quad.index(side) + 2) % 4]
         a, b = mesh.edge_faces(tuple(side))
-        strip[root(a)] = root(b)
-strips = {}
-for face in mesh.faces():
-    strips.setdefault(root(face), []).append(face)
+        face = b if a == face else a
 
 
-def chain(faces):
-    """the faces of a strip one after another, from the end nearest its support (the lowest)"""
-    inside = set(faces)
-    near = {face: [other for other in mesh.face_neighbors(face) if other in inside] for face in faces}
-    ends = [face for face in faces if len(near[face]) < 2]
-    out = [min(ends, key=lambda face: min(mesh.vertex_coordinates(vertex)[2] for vertex in mesh.face_vertices(face)))]
-    while len(out) < len(faces):
-        out.append(next(other for other in near[out[-1]] if other not in out))
+starts = [sorted([(face, side) for face in mesh.faces() for side in sides(face) if side <= ring], key=lambda start: min(start[1])) for ring in rings]
+reached = set()
+for p in range(5):
+    for start in starts[p]:
+        for face in straight(*start):
+            if patch[face] != p:
+                break
+            reached.add(face)
+for p in range(5):
+    for start in starts[p]:
+        for face in straight(*start):
+            if patch[face] != p and face in reached:
+                break
+            patch[face] = p
+
+
+def pieces(nodes, keep):
+    """the runs of segments of a chain of nodes that pass the test keep"""
+    out = []
+    for u, v in zip(nodes, nodes[1:]):
+        if keep(u, v):
+            if out and out[-1][-1] == u:
+                out[-1].append(v)
+            else:
+                out.append([u, v])
     return out
 
 
-strips = [chain(faces) for faces in strips.values()]
-print(f"strips: {len(strips)}, " + ", ".join(f"patch {p + 1}: {sum(patch[s[0]] == p for s in strips)}" for p in range(5)))
+def between_patches(u, v):
+    a, b = mesh.edge_faces((u, v))
+    return a is not None and b is not None and patch[a] != patch[b]
 
 
-# 10. every strip unrolled: its quads split along the shorter diagonal and the triangles laid flat one after another, each keeping
-#     its three edge lengths; a strip one face wide has no inner nodes, so it unrolls without stretching
+borders = [piece for group in cables.values() for nodes, q in group for piece in pieces(nodes, between_patches)]
+print(f"{len(patch) - len(reached)} faces that no straight strip of their own patch reaches join the patch whose strips run on into them")
+for i, p in enumerate(order):
+    x, y, z = centre[p]
+    print(f"patch {i + 1}: {list(patch.values()).count(i)} faces, support at x {x:.2f} m, y {y:.2f} m, z {z:+.3f} m")
+
+
+# 9. the strips: the straight strips of every patch, each from a side of its support ring up to the anchored boundary or the next patch,
+#    in order along the ring; every face lies in one strip, and the net is welded: no two nodes at one point, and the only naked edges,
+#    the edges of a single face, are the anchored boundary
+strips = []
+for p in range(5):
+    for start in starts[p]:
+        strips.append([])
+        for face in straight(*start):
+            if patch[face] != p:
+                break
+            strips[-1].append(face)
+strip_of = {face: i for i, s in enumerate(strips) for face in s}
+print(f"strips: {len(strips)}, " + ", ".join(f"patch {p + 1}: {sum(patch[s[0]] == p for s in strips)}" for p in range(5)), end=", ")
+print(f"{sum(map(len, strips))} faces in them, {len(strip_of)} different, of {mesh.number_of_faces()}")
+points = np.array(mesh.vertices_attributes("xyz"))
+closest = min(np.linalg.norm(points[i + 1 :] - points[i], axis=1).min() for i in range(len(points) - 1))
+naked = {frozenset(edge) for edge in mesh.edges() if mesh.is_edge_on_boundary(edge)}
+boundary = {frozenset((i, (i + 1) % na)) for i in range(na)}
+print(f"welded: the closest two nodes are {1000 * closest:.0f} mm apart, the {len(naked)} naked edges are the anchored boundary: {naked == boundary}")
+
+
+# 10. every strip unrolled on its minimal triangulation: each quad split along its shorter diagonal, no points added, and the triangles
+#     laid flat one after another, each keeping its three edge lengths; a strip one face wide has no inner nodes, so nothing stretches
+def halves(face):
+    """the two triangles of a quad, split along its shorter diagonal"""
+    a, b, c, d = mesh.face_vertices(face)
+    if mesh.edge_length((a, c)) <= mesh.edge_length((b, d)):
+        return [(a, b, c), (a, c, d)]
+    return [(a, b, d), (b, c, d)]
+
+
 def unroll(faces):
     xyz = {vertex: np.array(mesh.vertex_coordinates(vertex)) for face in faces for vertex in mesh.face_vertices(face)}
-    triangles = []
-    for face in faces:
-        a, b, c, d = mesh.face_vertices(face)
-        if np.linalg.norm(xyz[a] - xyz[c]) <= np.linalg.norm(xyz[b] - xyz[d]):
-            triangles += [(a, b, c), (a, c, d)]
-        else:
-            triangles += [(a, b, d), (b, c, d)]
+    triangles = [triangle for face in faces for triangle in halves(face)]
     a, b, c = triangles[0]
     flat = {a: np.zeros(2), b: np.array([np.linalg.norm(xyz[b] - xyz[a]), 0.0])}
 
@@ -530,27 +516,14 @@ def unroll(faces):
     return {vertex: point - low for vertex, point in flat.items()}
 
 
-
 flats = {s[0]: unroll(s) for s in strips}
 change = max(abs(np.linalg.norm(flats[s[0]][u] - flats[s[0]][v]) - mesh.edge_length((u, v))) for s in strips for face in s for u, v in mesh.face_halfedges(face))
-print(f"unrolled: the largest change of an edge length is {1000 * change:.1e} mm")
+print(f"unrolled: {sum(map(len, strips)) * 2} triangles, the largest change of an edge length is {1000 * change:.1e} mm")
 
-# 11. the strips of every patch in order around its support, starting behind it, in two alternating shades of the patch's tint
-tint = [Color.from_hex(h) for h in ("#efe3cc", "#cddcf0", "#d1e8cf", "#e0d3ee", "#f2cfcb")]
-ordered, shade = [], {}
-for p in range(5):
-    hub = centre[order[p]]
-    mine = [s for s in strips if patch[s[0]] == p]
-    dx, dy, _ = np.mean([mesh.face_centroid(face) for s in mine for face in s], axis=0) - hub
-    behind = np.arctan2(dy, dx) + np.pi  # in plan, from the support away from the patch
-    turns = []
-    for s in mine:
-        x, y, _ = mesh.face_centroid(s[0]) - hub
-        turns.append((np.arctan2(y, x) - behind) % (2 * np.pi))
-    ordered.append([s for _, s in sorted(zip(turns, mine))])
-    for i, s in enumerate(ordered[p]):
-        for face in s:
-            shade[face] = tint[p] if i % 2 == 0 else Color(*(0.86 * np.array(tint[p].rgb)))
+# 11. the strips of every patch side by side, in two alternating bright yellows
+yellow = [Color.from_hex("#ffe14d"), Color.from_hex("#ffbf00")]
+ordered = [[s for s in strips if patch[s[0]] == p] for p in range(5)]
+shade = {face: yellow[i % 2] for p in range(5) for i, s in enumerate(ordered[p]) for face in s}
 
 # 12. the unrolled strips side by side, upright, 0.1 m apart and 0.9 m between patches: the three towers in the upper row,
 #     the west and south supports in the lower row, as (x, y) in m
@@ -571,27 +544,15 @@ width, height = max(across), y - space
 print(f"unrolled strips: {mesh.area():.1f} m² of membrane, laid out in {width:.1f} m by {height:.1f} m")
 
 
-# 13. the net cut into strips, in two alternating shades of each patch's tint, the seams between the strips dark grey, the patch borders
-#     and the anchored boundary black; below it the unrolled strips, on a board square to the view so that they show at their true size,
+# 13. the net cut into strips, in two alternating bright yellows, the seams between the strips dark grey, the patch borders and the anchored
+#     boundary black; below it the unrolled strips with their triangles, on a board square to the view so that they show at their true size,
 #     outlined dark grey and black where they meet a patch border or the boundary (the figures of the HiLo strips slide of the CAS course)
-def pieces(nodes, keep):
-    """the runs of segments of a chain of nodes that pass the test keep"""
-    out = []
-    for u, v in zip(nodes, nodes[1:]):
-        if keep(u, v):
-            if out and out[-1][-1] == u:
-                out[-1].append(v)
-            else:
-                out.append([u, v])
-    return out
-
-
 def between_strips(u, v):
     a, b = mesh.edge_faces((u, v))
-    return a is not None and b is not None and patch[a] == patch[b] and root(a) != root(b)
+    return a is not None and b is not None and patch[a] == patch[b] and strip_of[a] != strip_of[b]
 
 
-target, position = np.array([6.14, 1.80, -3.83]), np.array([-7.90, -15.39, 6.54])  # from the south-west, as on the slide
+target, position = np.array([6.06, 1.70, -4.11]), np.array([-9.10, -16.87, 7.09])  # from the south-west, as on the slide
 look = (target - position) / np.linalg.norm(target - position)
 right = np.cross(look, [0.0, 0.0, 1.0])
 right /= np.linalg.norm(right)
@@ -606,7 +567,8 @@ for s in strips:
         key[vertex] = cut.add_vertex(x=px, y=py, z=pz)
         origin[key[vertex]] = vertex
     for face in s:
-        source[cut.add_face([key[vertex] for vertex in mesh.face_vertices(face)])] = face
+        for triangle in halves(face):
+            source[cut.add_face([key[vertex] for vertex in triangle])] = face
 black = {frozenset(pair) for nodes in borders for pair in zip(nodes, nodes[1:])} | {frozenset((i, (i + 1) % na)) for i in range(na)}
 dark = Color.from_hex("#3c3c3c")
 viewer = Viewer()
@@ -622,7 +584,7 @@ for group in cables.values():
             lines.add(Polyline(mesh.vertices_attributes("xyz", keys=piece)), linecolor=dark, linewidth=2)
 for nodes in borders + [list(range(na)) + [0]]:
     lines.add(Polyline(mesh.vertices_attributes("xyz", keys=nodes)), linecolor=Color.black(), linewidth=4)
-viewer.scene.add(cut, name="unrolled strips", facecolor={face: shade[source[face]] for face in cut.faces()}, show_lines=False)
+viewer.scene.add(cut, name="unrolled strips", facecolor={face: shade[source[face]] for face in cut.faces()}, edgecolor=dark, linewidth=1)
 lines = viewer.scene.add_group(name="unrolled strips: outlines")
 for loop in cut.vertices_on_boundaries():
     lines.add(Polyline(cut.vertices_attributes("xyz", keys=loop)), linecolor=dark, linewidth=2)
