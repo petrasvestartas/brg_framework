@@ -4,7 +4,7 @@ Rules from Rippmann et al., AAG 2016, section 3.2, and Rippmann and Block, "Comp
 
 Steps: the network of `mcp_brg_tna_compas_armadillo_best_fit` becomes a triangle surface, refined until no edge is longer than 6 cm (`MESH`), the longest edges first, and laid onto the Loop subdivision of the network (`LOOP` = 4), so the middle surface is smooth as in AAG 2016 §3.1 ("after subdivision and smoothing") rather than the network's flat faces with their folds; a triangle the fit left turned over is put right first. With `FIELD` "lines" (default) the pattern is given as drawn lines (`armadillo_joint_lines.json` in template_tiling): 69 course lines, each a polyline on the middle surface with a point where a head joint meets it, and 331 head joints, each one straight line; no outline of a stone or of the vault. Every drawn point goes onto the thrust surface, every segment is walked from triangle to triangle straight to its end, a line that ends free runs on to the edge of the surface (`REACH`), the edges crossed are joints, and the triangles that hang together between joints are one voussoir; the vertices of the joints then move onto the drawn lines. `JOINTS` False cuts along the course lines alone, the course stripes of DETAIL 2016, Fig. 10b. `FIELD` "patches" takes the course lines from a rough global subdivision instead (`armadillo_course_patches.json`): 30 lines, each given by a few points (132 in all) and drawn as the geodesics on the thrust surface from point to point: 15 that bound 11 strips of the vault (one from each support, the leg in two, two along each arm between an opening and the edge) and 15 at the centre, round the three singular points, which keep their corners. Many are one geodesic between their two end points (the lines across the arms and the leg are geodesics to 1 - 2 cm). Inside a strip a course line is a blend of the strip's two ends: the points where the heat-method distance on the surface to the first (a support or a line) is a given share of the sum of the distances to both, so it is an offset of the support next to a support. Every course line outside the centre is then smoothed into a cubic spline with a knot every 1.5 m (`KNOTS`), as in the course drawing of AAG 2016, Fig. 6b. The head joints of the drawn lines then end on these course lines (`SNAP`). `FIELD` "built" gives every triangle the stone above it instead. The other modes generate courses as stripes of one field phi, as for the MADA courses: the heat-method geodesic distance to the supports (potpourri3d), turned square to the free edges within 0.6 m, divided by the course height (70 cm at the supports to 40 cm at the top) and integrated by least squares; "guides" pins phi to a few course lines given as plain input (`armadillo_guide_curves.json`), "edges" uses the rules alone, "force" follows the principal compression. There each triangle goes to its course and to a head-joint interval, and the joints are staggered and smoothed. The voussoirs are closed into blocks with the thickness of the stones.
 
-Result: 399 voussoirs, one under every stone as built, 13 to 122 kg (as built 18 to 124 kg, 5 to 95 %). Measured centimetre by centimetre against the middle outlines of the stones, the joints lie 0.4 cm from them on average, all within 5 cm and 99 % within 2 cm (the stones stand 1 to 3 cm apart). With `FIELD` "patches" (28 given lines through 93 points, and per strip only a course count and one grading factor), 39 of the 69 course lines are generated, 3.3 cm from the built ones on average and 97 % of their length within 10 cm, and the 392 voussoirs have their joints 2.1 cm from the stones' on average, 91 % within 5 cm (measured on the thrust surface); at each of the three singular points the courses meet in one point, as in AAG 2016 Fig. 6b. Rules do not give this pattern: with the course lines as built, head joints set evenly along each course come within 10 cm of the built ones for 58 %; generated courses bring 73 % of the bed joints within 10 cm with five guide lines and 57 % with the rules alone. The viewer shows the drawn course lines, the voussoirs and the stones as built.
+Result: 399 voussoirs, one under every stone as built, 13 to 122 kg (as built 18 to 124 kg, 5 to 95 %). Measured centimetre by centimetre against the middle outlines of the stones, the joints lie 0.4 cm from them on average, all within 5 cm and 99 % within 2 cm (the stones stand 1 to 3 cm apart). With `FIELD` "patches" (28 given lines through 93 points, and per strip only a course count and one grading factor), 39 of the 69 course lines are generated, 3.3 cm from the built ones on average and 97 % of their length within 10 cm, and the 392 voussoirs have their joints 2.1 cm from the stones' on average, 91 % within 5 cm (measured on the thrust surface); at each of the three singular points the courses meet in one point, as in AAG 2016 Fig. 6b. Rules do not give this pattern: with the course lines as built, head joints set evenly along each course come within 10 cm of the built ones for 58 %; generated courses bring 73 % of the bed joints within 10 cm with five guide lines and 57 % with the rules alone. The voussoirs are also one polygon mesh of closed tiles (`tiles`): a face per voussoir, corners where joints meet (T-junctions included, so neighbours share every edge), the edge of the vault kept curved. The viewer shows the drawn course lines, the voussoirs, the stones as built and the tile mesh.
 
 The script runs steps 1 to 3 first, so it is one file; it takes about three minutes and needs `potpourri3d`. Source: https://github.com/petrasvestartas/template_tiling/blob/main/examples/armadillo/04_tessellation.py
 
@@ -459,6 +459,7 @@ LINES = "https://raw.githubusercontent.com/petrasvestartas/template_tiling/main/
 PATCHES = "https://raw.githubusercontent.com/petrasvestartas/template_tiling/main/data/templates/armadillo/armadillo_course_patches.json"  # FIELD = "patches"
 KNOTS = 1.5                                           # m, FIELD = "patches": every course line is smoothed on the surface into a cubic spline with a knot this often
 SNAP = 0.15                                           # m, FIELD = "patches": a line that ends this close to a course line ends on it
+RIM_STEP = 0.12                                       # m, the tiles keep a point this often along the edge of the vault
 JOINTS = True                                         # False: the course lines alone, without the head joints (the course stripes)
 REACH = 0.25                                          # m, a drawn line that ends free is carried on this far, across the edge
 GUIDES = "https://raw.githubusercontent.com/petrasvestartas/template_tiling/main/data/templates/armadillo/armadillo_guide_curves.json"  # FIELD = "guides"
@@ -1224,6 +1225,55 @@ for b in range(len(used)):
     polygons.append(X[ring])
 print(f"   {split} voussoirs with more than one outline (a hole or two parts)")
 
+# the tiles as one polygon mesh, as the stone pattern of the vault: a face per voussoir, its corners the points where
+# three voussoirs meet (at a T-junction too, so the face along the through line has that point as well and the
+# neighbours share every edge) or where a joint meets the edge of the surface; along the edge of the surface a point
+# every RIM_STEP keeps it curved
+degree = np.array([len(n) for n in links])
+corners = degree >= 3
+rim_next = {}
+for i, j in boundary:
+    if on_rim[i] and on_rim[j] and len(edge_triangles[(min(i, j), max(i, j))]) == 1:
+        rim_next.setdefault(i, []).append(j)
+        rim_next.setdefault(j, []).append(i)
+seen = set()
+for start in rim_next:                                 # along each loop of the edge: a point every RIM_STEP, so it stays curved
+    if start in seen:
+        continue
+    loop, i, before = [], start, None
+    while i not in seen:
+        seen.add(i)
+        loop.append(i)
+        i, before = next((j for j in rim_next[i] if j != before), rim_next[i][0]), i
+    run = 0.0
+    for a_, b_ in zip(loop, loop[1:] + loop[:1]):
+        run = 0.0 if corners[a_] else run + np.linalg.norm(X[b_] - X[a_])
+        if run > RIM_STEP:
+            corners[b_], run = True, 0.0
+faces = []
+for b in range(len(used)):
+    nxt, seen, rings = next_of[b], set(), []
+    for start in nxt:
+        ring, i = [], start
+        while i not in seen and i in nxt:
+            seen.add(i)
+            ring.append(i)
+            i = nxt[i]
+        if ring:
+            rings.append(ring)
+    ring = max(rings, key=len)
+    face = [i for i in ring if corners[i]]
+    faces.append(face if len(face) >= 3 else ring[:: max(1, len(ring) // 6)])
+keys = {v: k for k, v in enumerate(sorted({i for face in faces for i in face}))}
+tiles = Mesh.from_vertices_and_faces(X[sorted(keys)].tolist(), [[keys[i] for i in face] for face in faces])
+shared = {}
+for face in tiles.faces():
+    for u_, w_ in tiles.face_halfedges(face):
+        shared[frozenset((u_, w_))] = shared.get(frozenset((u_, w_)), 0) + 1
+print(f"   tiles: one mesh of {tiles.number_of_faces()} faces and {tiles.number_of_vertices()} vertices, {sum(c == 2 for c in shared.values())} "
+      f"edges shared by two tiles, {sum(c == 1 for c in shared.values())} on the edge of the vault, {sum(c > 2 for c in shared.values())} by more")
+
+
 # 10. the voussoirs as solids: the outline offset along the surface normal by half the thickness of the stones as built
 tree = cKDTree(V)
 blocks, tops, mass = [], [], []
@@ -1327,13 +1377,13 @@ for kind, bed_only in (("all joints", False), ("bed joints", True)):
 
 box = form.aabb()
 step = box.xsize + 2.0
-to_left = [Translation.from_vector([-i * step, 0.0, 0.0]) for i in range(3)]
+to_left = [Translation.from_vector([-i * step, 0.0, 0.0]) for i in range(4)]
 viewer = Viewer()
 viewer.config.renderer.show_grid = False
-middle = [box.xmin + box.xsize / 2 - step, box.ymin + box.ysize / 2, 0.0]
+middle = [box.xmin + box.xsize / 2 - 1.5 * step, box.ymin + box.ysize / 2, 0.0]
 viewer.renderer.camera.target = middle
 viewer.renderer.camera.fov = 8.0                  # nearly parallel projection, like the figures
-viewer.renderer.camera.position = [middle[0], middle[1] + 0.01, 0.85 * step / np.tan(np.radians(4.0))]
+viewer.renderer.camera.position = [middle[0], middle[1] + 0.01, 1.1 * step / np.tan(np.radians(4.0))]
 
 surface = Mesh.from_vertices_and_faces(V.tolist(), F.tolist())
 group = viewer.scene.add_group(name="course stripes")
@@ -1361,12 +1411,14 @@ for block, k in zip(blocks, course_of):
     group.add(block.transformed(to_left[1]), facecolor=light if k % 2 or FIELD in ("built", "lines", "patches") else dark, show_lines=False)
 for top in tops:
     group.add(Polyline(top.tolist()).transformed(to_left[1]), linecolor=Color.black(), linewidth=1.5)
+group = viewer.scene.add_group(name="tiles, one mesh")
+group.add(tiles.transformed(to_left[3]), facecolor=Color.grey().lightened(80), linecolor=Color.black(), linewidth=1.5)
 group = viewer.scene.add_group(name="stones as built")
 for s_ in stones:
     group.add(s_.transformed(to_left[2]), facecolor=Color.grey().lightened(55), linecolor=Color.black(), linewidth=1.5)
 
 tags = viewer.scene.add_group(name="labels")
-for i, text in enumerate([f"{courses_drawn} drawn course lines" if FIELD == "lines" else f"{len(given_lines)} lines given, {courses_drawn - len(given_lines)} generated" if FIELD == "patches" else f"{K + 1} courses", f"{len(blocks)} voussoirs", f"{len(stones)} stones as built"]):
+for i, text in enumerate([f"{courses_drawn} drawn course lines" if FIELD == "lines" else f"{len(given_lines)} lines given, {courses_drawn - len(given_lines)} generated" if FIELD == "patches" else f"{K + 1} courses", f"{len(blocks)} voussoirs", f"{len(stones)} stones as built", f"{tiles.number_of_faces()} tiles, one mesh"]):
     tags.add(Tag(text, [box.xmin + box.xsize / 2 - i * step + 1.0, box.ymax + 1.2, 0.0]))
 viewer.show()
 ```
