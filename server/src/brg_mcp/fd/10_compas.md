@@ -23,9 +23,9 @@
 
 ## Force density basics
 
-- `mcp_brg_fd_compas_diagonal_net`: Diagonal net, four ratios of edge to interior force density
-- `mcp_brg_fd_compas_saddle_to_dome`: Saddle to dome, the diagonal net under growing loads
-- `mcp_brg_fd_compas_interpolated_force_densities`: Interpolated force densities, a net on ten anchors steered by five values
+- `mcp_brg_fd_compas_hypar_ratios`: Hypar ratios, four ratios of boundary to net force density
+- `mcp_brg_fd_compas_hypar_loads`: Hypar loads, from a saddle to a dome
+- `mcp_brg_fd_compas_wave_interpolated`: Wave interpolated, uniform, edge loop and interpolated force densities
 
 ## BRG prototypes
 
