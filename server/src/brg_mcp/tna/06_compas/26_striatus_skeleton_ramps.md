@@ -4,21 +4,22 @@ In vertical equilibrium the supports of the thrust network need not lie on one l
 carries its height as its z: TNA keeps those supports where they are and finds the compression-only network between
 them for a given crown height. The feet rise gradually around each graph, every one higher than the last, up to
 5.4 m over arms about 6 m long, and the deck is one smooth surface winding up between them, cut into the blocks of
-step 5 with straight joints; every balustrade ends in a steel shoe on its level, and the terraces take the thrust
+step 5 with straight joints; the balustrades stop at the feet, with no steel shoes, and the terraces take the thrust
 of the lifted feet.
 
 - Y spiral: three arms at 0, 2.7 and 5.4 m.
 - X spiral: four arms at 0, 1.8, 3.6 and 5.4 m.
-- star spiral: six arms rising by 1.08 m each, from 0 to 5.4 m.
 - H rising: four feet at 0, 1.8, 3.6 and 5.4 m, around the H.
 - ring 3 spiral: three legs at 0, 2.7 and 5.4 m around an opening.
-- ring 4 spiral: four legs at 0, 1.8, 3.6 and 5.4 m around an opening.
+- U stair: a flight, a landing and a flight back, from the ground to 5.4 m, a Y at both corners of the landing with an
+  arm out to a floor.
+- double U stair: two U turns in a row, four landing corners, each a Y with an arm out to a floor.
 
 The script carries the functions of the topologies and bridges examples, so it is one file.
 
 Source: `examples/striatus/06_skeleton_ramps.py` of https://github.com/petrasvestartas/template_tiling. Form finding and stereotomy after Bhooshan et al., "The Striatus bridge", Architecture, Structures and Construction 2, 2022, Figs. 9 and 10.
 
-Result: Result: Y spiral 9 deck and 21 balustrade blocks, X spiral 12 and 28, star spiral 18 and 42, H rising 16 and 36, ring 3 spiral 15 and 32, ring 4 spiral 20 and 45; smooth decks between feet rising gradually up to 5.4 m; the six in grey with their joints outlined.
+Result: Result: Y spiral 9 deck and 21 balustrade blocks, X spiral 12 and 28, H rising 16 and 36, ring 3 spiral 15 and 32, U stair 10 and 24, double U stair 9 and 24; smooth decks between feet rising gradually up to 5.4 m, the balustrades stopping at the feet; the six in grey with their joints outlined.
 
 Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_skeleton 2.0.1`, `compas_viewer 2.0.2`.
 
@@ -635,16 +636,29 @@ def leg(angle, length, height, start=(0, 0)):
     return Line([start[0], start[1], 0], end)
 
 
+def switchback(turns, flight=6.0, landing=5.0, arm=3.0, top=5.4):
+    """A stair of U turns in plan: a flight up, a landing across, a flight back, and so on, `turns` corners of landings.
+    Every corner is a Y: the two lines of the stair and an arm out at 45 degrees to a floor at its height, and the feet rise evenly
+    from the ground at the start to `top` at the end."""
+    nodes = [[landing * (k // 2 - turns / 4), flight * (((k + 1) // 2) % 2 - 0.5), 0.0] for k in range(1, turns + 1)]  # centred
+    rise = top / (turns + 1)
+    end = [nodes[-1][0], -nodes[-1][1], top]
+    lines = [Line([nodes[0][0], -nodes[0][1], 0.0], nodes[0])] + [Line(p, q) for p, q in zip(nodes, nodes[1:])] + [Line(nodes[-1], end)]
+    for k, (x, y, _) in enumerate(nodes):
+        out = np.array([-1.0 if k % 2 == 0 else 1.0, 1.0 if y > 0 else -1.0]) * arm / 2**0.5  # away from the landing
+        lines.append(Line([x, y, 0.0], [x + out[0], y + out[1], rise * (k + 1)]))
+    return lines
+
+
 # 1. the ramp graphs: (lines with the height of every foot as the z of its leaf, height of the crown), in metres
 corners = [polar(3.5, a) for a in (90, 210, 330)]
-square = [[-3, -3, 0], [3, -3, 0], [3, 3, 0], [-3, 3, 0]]
 ramps = {  # every foot higher than the last, up to 5.4 m, over arms about 6 m long
     "Y spiral": ([leg(90 + 120 * k, 6, 2.7 * k) for k in range(3)], 6.2),
     "X spiral": ([leg(45 + 90 * k, 6, 1.8 * k) for k in range(4)], 6.2),
-    "star spiral": ([leg(60 * k, 6, 1.08 * k) for k in range(6)], 6.2),
     "H rising": ([Line([-3, 0, 0], [3, 0, 0])] + [Line([3 * s, 0, 0], [6 * s, 4 * t, h]) for (s, t), h in zip(((-1, -1), (-1, 1), (1, 1), (1, -1)), (0, 1.8, 3.6, 5.4))], 6.2),
     "ring 3 spiral": (ring(corners, 2.2)[:3] + [Line(p, [2.2 * p[0], 2.2 * p[1], 2.7 * k]) for k, p in enumerate(corners)], 6.2),
-    "ring 4 spiral": (ring(square, 2)[:4] + [Line(p, [2 * p[0], 2 * p[1], 1.8 * k]) for k, p in enumerate(square)], 6.2),
+    "U stair": (switchback(2), 6.2),
+    "double U stair": (switchback(4), 6.2),
 }
 
 # 2. thrust networks with the feet at their heights, then the blocks of step 5
@@ -652,6 +666,7 @@ results = {name: thrust_network(lines, zmax) for name, (lines, zmax) in ramps.it
 built = {name: materialise(skeleton, form, ramps[name][0]) for name, (skeleton, form, force, scale) in results.items()}
 for parts in built.values():
     parts["ties"] = []  # the terraces take the thrust of the lifted feet, so no ties on the ground
+    parts["shoes"] = []  # and the balustrades stop at the feet, no steel shoes
 for name, (skeleton, form, force, scale) in results.items():
     edges = list(form.edges_where(_is_edge=True))
     parts = built[name]
