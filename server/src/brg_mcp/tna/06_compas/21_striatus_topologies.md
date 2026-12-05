@@ -1,13 +1,11 @@
-Skeleton topologies, tna_striatus_topologies.py: six new vault topologies from the skeleton pipeline of `mcp_brg_tna_compas_striatus_skeleton`, each a graph of lines in plan turned into a form diagram with `compas_skeleton` and form found with TNA.
+Skeleton topologies, tna_striatus_topologies.py: nine asymmetric vault topologies from the skeleton pipeline of `mcp_brg_tna_compas_striatus_skeleton`, each a graph of lines in plan turned into a form diagram with `compas_skeleton` and form found with TNA.
 
-The same few lines take any graph of lines in plan: every leaf of the graph becomes a foot on the ground, every node with three or more lines a branch, and every closed loop of lines an opening. Each graph gets a walkway 1.8 m wide, every line cut into segments of about 1.5 m so the quads are even, two creased subdivisions, supports on the end edges, the free edges relaxed as stiff cables with the faces pulling harder near the nodes, so the edges run straight along the walkways and turn tightly at a node, horizontal equilibrium with the dual force diagram and vertical equilibrium for a 2.2 m rise, under self-weight only.
+The same few lines take any graph of lines in plan: every leaf of the graph becomes a foot on the ground, every node with three or more lines a branch, and every closed loop of lines an opening. Each graph gets a walkway 2.6 m wide, as wide as on Striatus,, every line cut into segments of about 1.5 m so the quads are even, two creased subdivisions, supports on the end edges, the free edges relaxed as stiff cables with the faces pulling harder near the nodes, so the edges run straight along the walkways and turn tightly at a node, horizontal equilibrium with the dual force diagram and vertical equilibrium for a 2.2 m rise, under self-weight only.
 
-- Y: three arms, one branch.
-- X: four arms, one branch.
-- star: six arms, one branch.
-- H: two branches, four arms.
-- ring 3: a triangle of lines around an opening, three legs.
-- ring 4: a square of lines around an opening, four legs.
+- Y, X, star: three, four and six arms of uneven length and angle, one branch.
+- H: a skewed H, two branches, four arms.
+- ring 3, ring 4: an irregular triangle or quadrilateral around an opening, a leg at every corner.
+- tree, comb, chain: open graphs with several branches.
 
 Source: `examples/striatus/04_skeleton_topologies.py` of https://github.com/petrasvestartas/template_tiling. The pipeline follows Bhooshan et al., "The Striatus bridge", Architecture, Structures and Construction 2, 2022, Fig. 9.
 
@@ -53,26 +51,34 @@ def tree():
     return lines
 
 
+def grow(lines, factor):
+    """The graph scaled about the origin, so that its walkways have room between them."""
+    return [Line([factor * x for x in line.start], [factor * x for x in line.end]) for line in lines]
+
+
 # 1. the spine graphs, in metres
 centre = [0, 0, 0]
 graphs = {
-    "Y": [Line(centre, polar(6, a)) for a in (90, 210, 330)],
-    "X": [Line(centre, polar(6, a)) for a in (45, 135, 225, 315)],
-    "star": [Line(centre, polar(6, a)) for a in range(0, 360, 60)],
-    "H": [Line([-3, 0, 0], [3, 0, 0])] + [Line([3 * s, 0, 0], [6 * s, 4 * t, 0]) for s in (-1, 1) for t in (-1, 1)],
-    "ring 3": ring([polar(3.5, a) for a in (90, 210, 330)], 2.2),
-    "ring 4": ring([[-3, -3, 0], [3, -3, 0], [3, 3, 0], [-3, 3, 0]], 2),
-    "tree": tree(),
-    "comb": [Line([-6, 1, 0], [-2.5, 0, 0]), Line([-2.5, 0, 0], [2, 0, 0]), Line([2, 0, 0], [5.5, 2.5, 0]), Line([-2.5, 0, 0], [-4, -4.5, 0]), Line([2, 0, 0], [3.5, -5.5, 0])],
-    "chain": [
-        Line([-5, 1, 0], [0, -0.5, 0]),
-        Line([0, -0.5, 0], [4.5, 1.5, 0]),
-        Line([-5, 1, 0], [-8, 4, 0]),
-        Line([-5, 1, 0], [-7, -3.5, 0]),
-        Line([0, -0.5, 0], [1, -5.5, 0]),
-        Line([4.5, 1.5, 0], [7.5, 4, 0]),
-        Line([4.5, 1.5, 0], [6.5, -2.5, 0]),
-    ],
+    "Y": [Line(centre, polar(r, a)) for r, a in ((7.5, 95), (6.0, 200), (8.0, 320))],
+    "X": [Line(centre, polar(r, a)) for r, a in ((7.0, 35), (6.0, 120), (8.0, 200), (6.5, 300))],
+    "star": [Line(centre, polar(r, a)) for r, a in ((7.5, 0), (6.0, 50), (7.0, 115), (8.0, 170), (6.5, 235), (7.5, 290))],
+    "H": [Line([-3.5, -0.5, 0], [3, 0.5, 0]), Line([-3.5, -0.5, 0], [-8, 3.5, 0]), Line([-3.5, -0.5, 0], [-6.5, -6, 0]), Line([3, 0.5, 0], [6, 6, 0]), Line([3, 0.5, 0], [8.5, -3.5, 0])],
+    "ring 3": ring([[0.5, 4.5, 0], [-4.5, -2.5, 0], [3.5, -2, 0]], 2.0),
+    "ring 4": ring([[-4, -3.5, 0], [4.5, -2.5, 0], [3, 4, 0], [-3, 3, 0]], 1.9),
+    "tree": grow(tree(), 1.4),
+    "comb": grow([Line([-6, 1, 0], [-2.5, 0, 0]), Line([-2.5, 0, 0], [2, 0, 0]), Line([2, 0, 0], [5.5, 2.5, 0]), Line([-2.5, 0, 0], [-4, -4.5, 0]), Line([2, 0, 0], [3.5, -5.5, 0])], 1.4),
+    "chain": grow(
+        [
+            Line([-5, 1, 0], [0, -0.5, 0]),
+            Line([0, -0.5, 0], [4.5, 1.5, 0]),
+            Line([-5, 1, 0], [-8, 4, 0]),
+            Line([-5, 1, 0], [-7, -3.5, 0]),
+            Line([0, -0.5, 0], [1, -5.5, 0]),
+            Line([4.5, 1.5, 0], [7.5, 4, 0]),
+            Line([4.5, 1.5, 0], [6.5, -2.5, 0]),
+        ],
+        1.3,
+    ),
 }
 
 
@@ -86,11 +92,12 @@ def split(lines, length=1.5):
     return segments
 
 
+WIDTH = 1.3  # half the width of the walkway, in metres, before the bridge is scaled: wide, as on Striatus
 PULL = 25.0  # how much harder the faces pull at a node of three or more lines than along a walkway
 STIFF = 80.0  # the force density of the free edges, against 1 inside
 
 
-WALK = 1.0  # the narrowest a walkway may be, before the bridge is scaled, in metres
+WALK = 1.6  # the narrowest a walkway may be, before the bridge is scaled, in metres
 
 
 def narrowest(form, plan):
@@ -137,7 +144,7 @@ def thrust_network(lines, zmax=2.2):
     WALK wide (or 60 % as wide as without the pull, around an opening), pull and cables are softened."""
     plan = [Line([*line.start[:2], 0], [*line.end[:2], 0]) for line in lines]
     skeleton = Skeleton(split(plan))
-    skeleton.node_width = 0.9
+    skeleton.node_width = WIDTH
     skeleton.leaf_angle = 0
     skeleton.density = 2
     ends = [p for line in lines for p in (line.start, line.end)]
@@ -148,7 +155,7 @@ def thrust_network(lines, zmax=2.2):
     for vertex in form.vertices_on_boundary():
         xy = np.array(form.vertex_coordinates(vertex)[:2])
         distance, foot = min((np.linalg.norm(foot[:2] - xy), k) for k, foot in enumerate(feet))
-        if distance < 1.05:
+        if distance < WIDTH + 0.15:  # the end edge of the walkway
             form.vertex_attributes(vertex, ["is_support", "z"], [True, feet[foot][2]])
     form.update_boundaries()
     pattern = form.copy()
@@ -163,8 +170,11 @@ def thrust_network(lines, zmax=2.2):
         force = ForceDiagram.from_formdiagram(form)
         for edge in form.edges_where(_is_edge=True):
             form.edge_attribute(edge, "lmin", 0.3 * form.edge_length(edge))
-        for _ in range(40):
-            horizontal_nodal(form, force, alpha=95, kmax=200)
+        try:
+            for _ in range(40):
+                horizontal_nodal(form, force, alpha=95, kmax=200)
+        except IndexError:  # a pull that folds the form diagram has no force diagram: soften it
+            continue
         if max(form.edges_attribute("_a", keys=list(form.edges_where(_is_edge=True)))) < 5 and narrowest(form, plan) > walk:
             break
     form, scale = vertical_from_zmax(form, zmax, density=15.0, kmax=300)
@@ -195,6 +205,7 @@ print(f"horizontal forces from {low:.2f} kN (blue) to {high:.2f} kN (red, 99th p
 
 viewer = Viewer()
 viewer.config.renderer.show_grid = False
+viewer.renderer.view = "ortho"  # orthographic: the camera distance is half the width in view
 spacing, floor = 22.0, -1.0
 for k, (name, (skeleton, form, force, scale)) in enumerate(results.items()):
     move = Translation.from_vector([spacing * (k % 3), -spacing * (k // 3), 0])
@@ -204,7 +215,8 @@ for k, (name, (skeleton, form, force, scale)) in enumerate(results.items()):
     for edge, h in zip(form.edges_where(_is_edge=True), forces[name]):
         group.add(Line(*form.edge_coordinates(edge)).transformed(move), linecolor=ramp((h - low) / (high - low)), linewidth=2)
 rows = (len(results) + 2) // 3
-viewer.renderer.camera.target = [spacing, -spacing * (rows - 1) / 2, 0]
-viewer.renderer.camera.position = [spacing, -spacing * (rows - 1) / 2 - 2.6 * spacing, 2.2 * spacing + 0.6 * spacing * (rows - 2)]
+middle, half = [spacing, -spacing * (rows - 1) / 2 + 0.1 * spacing, 0], 1.56 * spacing
+viewer.renderer.camera.target = middle
+viewer.renderer.camera.position = [middle[0], middle[1] - 0.8 * half, 0.6 * half]
 viewer.show()
 ```

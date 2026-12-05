@@ -19,7 +19,7 @@ The script carries the functions of the topologies and bridges examples, so it i
 
 Source: `examples/striatus/06_skeleton_ramps.py` of https://github.com/petrasvestartas/template_tiling. Form finding and stereotomy after Bhooshan et al., "The Striatus bridge", Architecture, Structures and Construction 2, 2022, Figs. 9 and 10.
 
-Result: Result: Y spiral 9 deck and 21 balustrade blocks, X spiral 12 and 28, H rising 16 and 36, ring 3 spiral 15 and 32, U stair 10 and 24, double U stair 9 and 24; smooth decks between feet rising gradually up to 5.4 m, the balustrades stopping at the feet; the six in grey with their joints outlined.
+Result: Result: Y spiral 14 deck and 31 balustrade blocks, X spiral 19 and 39, H rising 21 and 46, ring 3 spiral 18 and 40, U stair 18 and 40, double U stair 32 and 62; smooth decks between feet rising gradually up to 5.4 m, the balustrades stopping at the feet; the six in grey with their joints outlined.
 
 Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_skeleton 2.0.1`, `compas_viewer 2.0.2`.
 
@@ -62,6 +62,11 @@ def tree():
     return lines
 
 
+def grow(lines, factor):
+    """The graph scaled about the origin, so that its walkways have room between them."""
+    return [Line([factor * x for x in line.start], [factor * x for x in line.end]) for line in lines]
+
+
 def split(lines, length=1.5):
     """Every line cut into segments of about `length`, so that the pattern has rows of even size along the walkway."""
     segments = []
@@ -72,11 +77,12 @@ def split(lines, length=1.5):
     return segments
 
 
+WIDTH = 1.3  # half the width of the walkway, in metres, before the bridge is scaled: wide, as on Striatus
 PULL = 25.0  # how much harder the faces pull at a node of three or more lines than along a walkway
 STIFF = 80.0  # the force density of the free edges, against 1 inside
 
 
-WALK = 1.0  # the narrowest a walkway may be, before the bridge is scaled, in metres
+WALK = 1.6  # the narrowest a walkway may be, before the bridge is scaled, in metres
 
 
 def narrowest(form, plan):
@@ -123,7 +129,7 @@ def thrust_network(lines, zmax=2.2):
     WALK wide (or 60 % as wide as without the pull, around an opening), pull and cables are softened."""
     plan = [Line([*line.start[:2], 0], [*line.end[:2], 0]) for line in lines]
     skeleton = Skeleton(split(plan))
-    skeleton.node_width = 0.9
+    skeleton.node_width = WIDTH
     skeleton.leaf_angle = 0
     skeleton.density = 2
     ends = [p for line in lines for p in (line.start, line.end)]
@@ -134,7 +140,7 @@ def thrust_network(lines, zmax=2.2):
     for vertex in form.vertices_on_boundary():
         xy = np.array(form.vertex_coordinates(vertex)[:2])
         distance, foot = min((np.linalg.norm(foot[:2] - xy), k) for k, foot in enumerate(feet))
-        if distance < 1.05:
+        if distance < WIDTH + 0.15:  # the end edge of the walkway
             form.vertex_attributes(vertex, ["is_support", "z"], [True, feet[foot][2]])
     form.update_boundaries()
     pattern = form.copy()
@@ -149,8 +155,11 @@ def thrust_network(lines, zmax=2.2):
         force = ForceDiagram.from_formdiagram(form)
         for edge in form.edges_where(_is_edge=True):
             form.edge_attribute(edge, "lmin", 0.3 * form.edge_length(edge))
-        for _ in range(40):
-            horizontal_nodal(form, force, alpha=95, kmax=200)
+        try:
+            for _ in range(40):
+                horizontal_nodal(form, force, alpha=95, kmax=200)
+        except IndexError:  # a pull that folds the form diagram has no force diagram: soften it
+            continue
         if max(form.edges_attribute("_a", keys=list(form.edges_where(_is_edge=True)))) < 5 and narrowest(form, plan) > walk:
             break
     form, scale = vertical_from_zmax(form, zmax, density=15.0, kmax=300)
@@ -158,9 +167,9 @@ def thrust_network(lines, zmax=2.2):
 
 
 DEPTH = 0.16
-SECTION = np.array([[0.0, -0.08], [0.35, -0.08], [0.0, 1.0], [-0.14, 1.0], [-0.1, 0.5], [0.0, 0.08]])  # out of the deck, up, in metres: wide at the foot, leaning in
-LEG = 1.5  # the widest a foot may be, in metres; a wider bridge is scaled down
-BLOCK = 2.0  # the plan area of a block, in square metres
+SECTION = np.array([[0.0, -0.08], [0.3, -0.08], [0.0, 0.9], [-0.12, 0.9], [-0.09, 0.45], [0.0, 0.08]])  # out of the deck, up, in metres: wide at the foot, leaning in
+LEG = 3.0  # the widest a foot may be, in metres; a wider bridge is scaled down
+BLOCK = 3.0  # the plan area of a block, in square metres
 SMALL = 0.4  # the area of a block too small to stand on its own, in square metres
 
 
@@ -199,7 +208,7 @@ def surface(skeleton, form, lines):
         foot = [
             np.array(network(v)[:2])
             for v in pattern.vertices()
-            if (not form.has_vertex(v) or form.vertex_attribute(v, "is_support")) and np.linalg.norm(np.array(pattern.vertex_coordinates(v)[:2]) - leaf) < 1.5
+            if (not form.has_vertex(v) or form.vertex_attribute(v, "is_support")) and np.linalg.norm(np.array(pattern.vertex_coordinates(v)[:2]) - leaf) < WIDTH + 0.2
         ]
         widths += [max(np.linalg.norm(a - b) for a in foot for b in foot)] if foot else []
     scale = min(1.0, LEG / max(widths)) if widths else 1.0
@@ -606,10 +615,11 @@ def materialise(skeleton, form, lines):
 
 def show(bridges, spacing=22.0, columns=3, view=None):
     """The bridges on a grid in compas_viewer: blocks in grey, darker for the balustrades, their
-    joints outlined, the tension ties as thin black lines on the ground. `view` is an optional camera target and
-    position."""
+    joints outlined, the tension ties as thin black lines on the ground. An orthographic camera; `view` is an optional
+    camera target and position, whose distance is half the width in view."""
     viewer = Viewer()
     viewer.config.renderer.show_grid = False
+    viewer.renderer.view = "ortho"
     for k, (name, parts) in enumerate(bridges.items()):
         move = Translation.from_vector([spacing * (k % columns), -spacing * (k // columns), 0])
         group = viewer.scene.add_group(name=name)
@@ -624,7 +634,8 @@ def show(bridges, spacing=22.0, columns=3, view=None):
             group.add(tie.transformed(move), linecolor=Color.black(), linewidth=2)
     rows = (len(bridges) + columns - 1) // columns
     middle = [spacing * (columns - 1) / 2, -spacing * (rows - 1) / 2, 0]
-    target, position = view or (middle, [middle[0], middle[1] - 2.5 * spacing, 2.5 * spacing])
+    half = 0.52 * spacing * min(columns, len(bridges))  # half the width in view
+    target, position = view or ([middle[0], middle[1] + 0.1 * spacing, 0], [middle[0], middle[1] + 0.1 * spacing - 0.8 * half, 0.6 * half])
     viewer.renderer.camera.target = target
     viewer.renderer.camera.position = position
     viewer.show()
@@ -636,7 +647,7 @@ def leg(angle, length, height, start=(0, 0)):
     return Line([start[0], start[1], 0], end)
 
 
-def switchback(turns, flight=6.0, landing=5.0, arm=3.0, top=5.4):
+def switchback(turns, flight=7.0, landing=6.0, arm=3.5, top=5.4):
     """A stair of U turns in plan: a flight up, a landing across, a flight back, and so on, `turns` corners of landings.
     Every corner is a Y: the two lines of the stair and an arm out at 45 degrees to a floor at its height, and the feet rise evenly
     from the ground at the start to `top` at the end."""
@@ -651,12 +662,16 @@ def switchback(turns, flight=6.0, landing=5.0, arm=3.0, top=5.4):
 
 
 # 1. the ramp graphs: (lines with the height of every foot as the z of its leaf, height of the crown), in metres
-corners = [polar(3.5, a) for a in (90, 210, 330)]
+corners = [[0.5, 4.5, 0], [-4.5, -2.5, 0], [3.5, -2, 0]]
 ramps = {  # every foot higher than the last, up to 5.4 m, over arms about 6 m long
-    "Y spiral": ([leg(90 + 120 * k, 6, 2.7 * k) for k in range(3)], 6.2),
-    "X spiral": ([leg(45 + 90 * k, 6, 1.8 * k) for k in range(4)], 6.2),
-    "H rising": ([Line([-3, 0, 0], [3, 0, 0])] + [Line([3 * s, 0, 0], [6 * s, 4 * t, h]) for (s, t), h in zip(((-1, -1), (-1, 1), (1, 1), (1, -1)), (0, 1.8, 3.6, 5.4))], 6.2),
-    "ring 3 spiral": (ring(corners, 2.2)[:3] + [Line(p, [2.2 * p[0], 2.2 * p[1], 2.7 * k]) for k, p in enumerate(corners)], 6.2),
+    "Y spiral": ([leg(a, r, h) for a, r, h in ((95, 7.5, 0), (200, 6.0, 2.7), (320, 8.0, 5.4))], 6.2),
+    "X spiral": ([leg(a, r, h) for a, r, h in ((35, 7.0, 0), (120, 6.0, 1.8), (200, 8.0, 3.6), (300, 6.5, 5.4))], 6.2),
+    "H rising": (
+        [Line([-3.5, -0.5, 0], [3, 0.5, 0])]
+        + [Line(a, b) for a, b in (([-3.5, -0.5, 0], [-6.5, -6, 0]), ([-3.5, -0.5, 0], [-8, 3.5, 1.8]), ([3, 0.5, 0], [6, 6, 3.6]), ([3, 0.5, 0], [8.5, -3.5, 5.4]))],
+        6.2,
+    ),
+    "ring 3 spiral": (ring(corners, 2.0)[:3] + [Line(p, [2.0 * p[0], 2.0 * p[1], 2.7 * k]) for k, p in enumerate(corners)], 6.2),
     "U stair": (switchback(2), 6.2),
     "double U stair": (switchback(4), 6.2),
 }
@@ -674,5 +689,5 @@ for name, (skeleton, form, force, scale) in results.items():
 
 # viewer: the six ramps on a grid, as the bridges of step 5
 if SHOW_RAMPS:
-    show(built, view=([22, -11, 1], [22, -72, 34]))  # low, to see the rise of the ramps
+    show(built, view=([22, -9, 2], [22, -36, 22]))  # a little lower than the bridges, to see the rise
 ```

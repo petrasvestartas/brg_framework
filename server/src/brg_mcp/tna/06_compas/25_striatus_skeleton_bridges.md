@@ -2,11 +2,11 @@ Skeleton bridges, tna_striatus_skeleton_bridges.py: the six thrust networks of `
 
 Each topology of step 4 becomes a bridge in the way Striatus was materialised (Bhooshan et al. 2022, Fig. 10):
 
-1. Deck blocks follow the skeleton (Fig. 7). Every bridge is first scaled down evenly until its widest foot is 1.5 m
+1. Deck blocks follow the skeleton (Fig. 7). Every bridge is first scaled down evenly until its widest foot is 3 m
    across. compas_skeleton builds two coarse quads per segment of a line, one on either side of its spine, and the
    blocks hold the faces left and right of the spine, the print direction, so the walkways are one block wide and
    three blocks meet at a node of three lines. Every line from node to node is cut straight across between its rows
-   of faces into blocks of about 2 m^2, the cuts chosen so the blocks come as even as they can: a short block in the
+   of faces into blocks of about 3 m^2, the cuts chosen so the blocks come as even as they can: a short block in the
    wide fan at a node, a longer one on the narrow walkway, no slivers. Every joint is then made straight in the plan between the
    two corners where it ends, as the planar interfaces of the Striatus blocks, while the free edges keep their curve.
    Where more than three joints would meet, at a node of four or six lines or a node on the edge of an opening, the
@@ -25,7 +25,7 @@ The script repeats the form finding of the topologies example, so it is one file
 
 Source: `examples/striatus/05_skeleton_bridges.py` of https://github.com/petrasvestartas/template_tiling. Bhooshan et al., "The Striatus bridge: computational design and robotic fabrication of an unreinforced, 3D-concrete-printed, masonry arch bridge", Architecture, Structures and Construction 2, 2022, Fig. 10.
 
-Result: Y 9 deck and 21 balustrade blocks, X 12 and 28, star 18 and 42, H 16 and 36, ring 3 12 and 28, ring 4 20 and 45, tree 17 and 38, comb 14 and 32, chain 22 and 48; every joint a T or a Y, steel shoes at the feet; the nine bridges in grey with their joints outlined, the tension ties in black.
+Result: Y 14 deck and 30 balustrade blocks, X 19 and 38, star 23 and 52, H 21 and 46, ring 3 18 and 40, ring 4 25 and 55, tree 27 and 55, comb 17 and 35, chain 31 and 63; walkways 2.6 m wide with 0.9 m balustrades, every joint a T or a Y, steel shoes at the feet; the nine bridges in grey with their joints outlined, the tension ties in black.
 
 Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_skeleton 2.0.1`, `compas_viewer 2.0.2`.
 
@@ -68,6 +68,11 @@ def tree():
     return lines
 
 
+def grow(lines, factor):
+    """The graph scaled about the origin, so that its walkways have room between them."""
+    return [Line([factor * x for x in line.start], [factor * x for x in line.end]) for line in lines]
+
+
 def split(lines, length=1.5):
     """Every line cut into segments of about `length`, so that the pattern has rows of even size along the walkway."""
     segments = []
@@ -78,11 +83,12 @@ def split(lines, length=1.5):
     return segments
 
 
+WIDTH = 1.3  # half the width of the walkway, in metres, before the bridge is scaled: wide, as on Striatus
 PULL = 25.0  # how much harder the faces pull at a node of three or more lines than along a walkway
 STIFF = 80.0  # the force density of the free edges, against 1 inside
 
 
-WALK = 1.0  # the narrowest a walkway may be, before the bridge is scaled, in metres
+WALK = 1.6  # the narrowest a walkway may be, before the bridge is scaled, in metres
 
 
 def narrowest(form, plan):
@@ -129,7 +135,7 @@ def thrust_network(lines, zmax=2.2):
     WALK wide (or 60 % as wide as without the pull, around an opening), pull and cables are softened."""
     plan = [Line([*line.start[:2], 0], [*line.end[:2], 0]) for line in lines]
     skeleton = Skeleton(split(plan))
-    skeleton.node_width = 0.9
+    skeleton.node_width = WIDTH
     skeleton.leaf_angle = 0
     skeleton.density = 2
     ends = [p for line in lines for p in (line.start, line.end)]
@@ -140,7 +146,7 @@ def thrust_network(lines, zmax=2.2):
     for vertex in form.vertices_on_boundary():
         xy = np.array(form.vertex_coordinates(vertex)[:2])
         distance, foot = min((np.linalg.norm(foot[:2] - xy), k) for k, foot in enumerate(feet))
-        if distance < 1.05:
+        if distance < WIDTH + 0.15:  # the end edge of the walkway
             form.vertex_attributes(vertex, ["is_support", "z"], [True, feet[foot][2]])
     form.update_boundaries()
     pattern = form.copy()
@@ -155,8 +161,11 @@ def thrust_network(lines, zmax=2.2):
         force = ForceDiagram.from_formdiagram(form)
         for edge in form.edges_where(_is_edge=True):
             form.edge_attribute(edge, "lmin", 0.3 * form.edge_length(edge))
-        for _ in range(40):
-            horizontal_nodal(form, force, alpha=95, kmax=200)
+        try:
+            for _ in range(40):
+                horizontal_nodal(form, force, alpha=95, kmax=200)
+        except IndexError:  # a pull that folds the form diagram has no force diagram: soften it
+            continue
         if max(form.edges_attribute("_a", keys=list(form.edges_where(_is_edge=True)))) < 5 and narrowest(form, plan) > walk:
             break
     form, scale = vertical_from_zmax(form, zmax, density=15.0, kmax=300)
@@ -166,23 +175,26 @@ def thrust_network(lines, zmax=2.2):
 # 1. the spine graphs, in metres
 centre = [0, 0, 0]
 graphs = {
-    "Y": [Line(centre, polar(6, a)) for a in (90, 210, 330)],
-    "X": [Line(centre, polar(6, a)) for a in (45, 135, 225, 315)],
-    "star": [Line(centre, polar(6, a)) for a in range(0, 360, 60)],
-    "H": [Line([-3, 0, 0], [3, 0, 0])] + [Line([3 * s, 0, 0], [6 * s, 4 * t, 0]) for s in (-1, 1) for t in (-1, 1)],
-    "ring 3": ring([polar(3.5, a) for a in (90, 210, 330)], 2.2),
-    "ring 4": ring([[-3, -3, 0], [3, -3, 0], [3, 3, 0], [-3, 3, 0]], 2),
-    "tree": tree(),
-    "comb": [Line([-6, 1, 0], [-2.5, 0, 0]), Line([-2.5, 0, 0], [2, 0, 0]), Line([2, 0, 0], [5.5, 2.5, 0]), Line([-2.5, 0, 0], [-4, -4.5, 0]), Line([2, 0, 0], [3.5, -5.5, 0])],
-    "chain": [
-        Line([-5, 1, 0], [0, -0.5, 0]),
-        Line([0, -0.5, 0], [4.5, 1.5, 0]),
-        Line([-5, 1, 0], [-8, 4, 0]),
-        Line([-5, 1, 0], [-7, -3.5, 0]),
-        Line([0, -0.5, 0], [1, -5.5, 0]),
-        Line([4.5, 1.5, 0], [7.5, 4, 0]),
-        Line([4.5, 1.5, 0], [6.5, -2.5, 0]),
-    ],
+    "Y": [Line(centre, polar(r, a)) for r, a in ((7.5, 95), (6.0, 200), (8.0, 320))],
+    "X": [Line(centre, polar(r, a)) for r, a in ((7.0, 35), (6.0, 120), (8.0, 200), (6.5, 300))],
+    "star": [Line(centre, polar(r, a)) for r, a in ((7.5, 0), (6.0, 50), (7.0, 115), (8.0, 170), (6.5, 235), (7.5, 290))],
+    "H": [Line([-3.5, -0.5, 0], [3, 0.5, 0]), Line([-3.5, -0.5, 0], [-8, 3.5, 0]), Line([-3.5, -0.5, 0], [-6.5, -6, 0]), Line([3, 0.5, 0], [6, 6, 0]), Line([3, 0.5, 0], [8.5, -3.5, 0])],
+    "ring 3": ring([[0.5, 4.5, 0], [-4.5, -2.5, 0], [3.5, -2, 0]], 2.0),
+    "ring 4": ring([[-4, -3.5, 0], [4.5, -2.5, 0], [3, 4, 0], [-3, 3, 0]], 1.9),
+    "tree": grow(tree(), 1.4),
+    "comb": grow([Line([-6, 1, 0], [-2.5, 0, 0]), Line([-2.5, 0, 0], [2, 0, 0]), Line([2, 0, 0], [5.5, 2.5, 0]), Line([-2.5, 0, 0], [-4, -4.5, 0]), Line([2, 0, 0], [3.5, -5.5, 0])], 1.4),
+    "chain": grow(
+        [
+            Line([-5, 1, 0], [0, -0.5, 0]),
+            Line([0, -0.5, 0], [4.5, 1.5, 0]),
+            Line([-5, 1, 0], [-8, 4, 0]),
+            Line([-5, 1, 0], [-7, -3.5, 0]),
+            Line([0, -0.5, 0], [1, -5.5, 0]),
+            Line([4.5, 1.5, 0], [7.5, 4, 0]),
+            Line([4.5, 1.5, 0], [6.5, -2.5, 0]),
+        ],
+        1.3,
+    ),
 }
 
 
@@ -190,9 +202,9 @@ results = {name: thrust_network(lines) for name, lines in graphs.items()}
 
 
 DEPTH = 0.16
-SECTION = np.array([[0.0, -0.08], [0.35, -0.08], [0.0, 1.0], [-0.14, 1.0], [-0.1, 0.5], [0.0, 0.08]])  # out of the deck, up, in metres: wide at the foot, leaning in
-LEG = 1.5  # the widest a foot may be, in metres; a wider bridge is scaled down
-BLOCK = 2.0  # the plan area of a block, in square metres
+SECTION = np.array([[0.0, -0.08], [0.3, -0.08], [0.0, 0.9], [-0.12, 0.9], [-0.09, 0.45], [0.0, 0.08]])  # out of the deck, up, in metres: wide at the foot, leaning in
+LEG = 3.0  # the widest a foot may be, in metres; a wider bridge is scaled down
+BLOCK = 3.0  # the plan area of a block, in square metres
 SMALL = 0.4  # the area of a block too small to stand on its own, in square metres
 
 
@@ -231,7 +243,7 @@ def surface(skeleton, form, lines):
         foot = [
             np.array(network(v)[:2])
             for v in pattern.vertices()
-            if (not form.has_vertex(v) or form.vertex_attribute(v, "is_support")) and np.linalg.norm(np.array(pattern.vertex_coordinates(v)[:2]) - leaf) < 1.5
+            if (not form.has_vertex(v) or form.vertex_attribute(v, "is_support")) and np.linalg.norm(np.array(pattern.vertex_coordinates(v)[:2]) - leaf) < WIDTH + 0.2
         ]
         widths += [max(np.linalg.norm(a - b) for a in foot for b in foot)] if foot else []
     scale = min(1.0, LEG / max(widths)) if widths else 1.0
@@ -638,10 +650,11 @@ def materialise(skeleton, form, lines):
 
 def show(bridges, spacing=22.0, columns=3, view=None):
     """The bridges on a grid in compas_viewer: blocks in grey, darker for the balustrades, their
-    joints outlined, the tension ties as thin black lines on the ground. `view` is an optional camera target and
-    position."""
+    joints outlined, the tension ties as thin black lines on the ground. An orthographic camera; `view` is an optional
+    camera target and position, whose distance is half the width in view."""
     viewer = Viewer()
     viewer.config.renderer.show_grid = False
+    viewer.renderer.view = "ortho"
     for k, (name, parts) in enumerate(bridges.items()):
         move = Translation.from_vector([spacing * (k % columns), -spacing * (k // columns), 0])
         group = viewer.scene.add_group(name=name)
@@ -656,7 +669,8 @@ def show(bridges, spacing=22.0, columns=3, view=None):
             group.add(tie.transformed(move), linecolor=Color.black(), linewidth=2)
     rows = (len(bridges) + columns - 1) // columns
     middle = [spacing * (columns - 1) / 2, -spacing * (rows - 1) / 2, 0]
-    target, position = view or (middle, [middle[0], middle[1] - 2.5 * spacing, 2.5 * spacing])
+    half = 0.52 * spacing * min(columns, len(bridges))  # half the width in view
+    target, position = view or ([middle[0], middle[1] + 0.1 * spacing, 0], [middle[0], middle[1] + 0.1 * spacing - 0.8 * half, 0.6 * half])
     viewer.renderer.camera.target = target
     viewer.renderer.camera.position = position
     viewer.show()
