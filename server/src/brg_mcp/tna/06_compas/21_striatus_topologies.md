@@ -1,6 +1,6 @@
 Skeleton topologies, tna_striatus_topologies.py: six new vault topologies from the skeleton pipeline of `mcp_brg_tna_compas_striatus_skeleton`, each a graph of lines in plan turned into a form diagram with `compas_skeleton` and form found with TNA.
 
-The same few lines take any graph of lines in plan: every leaf of the graph becomes a foot on the ground, every node with three or more lines a branch, and every closed loop of lines an opening. Each graph gets a walkway 1.8 m wide, two creased subdivisions, supports on the end edges, relaxed free edges, horizontal equilibrium with the dual force diagram and vertical equilibrium for a 2.2 m rise, under self-weight only.
+The same few lines take any graph of lines in plan: every leaf of the graph becomes a foot on the ground, every node with three or more lines a branch, and every closed loop of lines an opening. Each graph gets a walkway 1.8 m wide, every line cut into segments of about 1.5 m so the quads are even, two creased subdivisions, supports on the end edges, the free edges relaxed as stiff cables to smooth arcs, horizontal equilibrium with the dual force diagram and vertical equilibrium for a 2.2 m rise, under self-weight only.
 
 - Y: three arms, one branch.
 - X: four arms, one branch.
@@ -11,7 +11,7 @@ The same few lines take any graph of lines in plan: every leaf of the graph beco
 
 Source: `examples/striatus/04_skeleton_topologies.py` of https://github.com/petrasvestartas/template_tiling. The pipeline follows Bhooshan et al., "The Striatus bridge", Architecture, Structures and Construction 2, 2022, Fig. 9.
 
-Result: 96 to 192 quads per network, largest angle between form and force edges 0.33°; horizontal forces 0.31 to 24.89 kN, every edge coloured on one ramp for all six (blue low, red high), each network above its spine graph.
+Result: 384 to 768 quads per network, largest angle between form and force edges 1.16°; horizontal forces 0.31 to 24.89 kN, every edge coloured on one ramp for all six (blue low, red high), each network above its spine graph.
 
 Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_skeleton 2.0.1`, `compas_viewer 2.0.2`.
 
@@ -53,9 +53,19 @@ graphs = {
 }
 
 
+def split(lines, length=1.5):
+    """Every line cut into segments of about `length`, so that the pattern has rows of even size along the walkway."""
+    segments = []
+    for line in lines:
+        count = max(1, round(line.length / length))
+        points = [line.point_at(i / count) for i in range(count + 1)]
+        segments += [Line(a, b) for a, b in zip(points, points[1:])]
+    return segments
+
+
 def thrust_network(lines):
     """compas_skeleton pattern of the graph, then TNA as in step 3. Returns the skeleton, form, force and scale."""
-    skeleton = Skeleton(lines)
+    skeleton = Skeleton(split(lines))
     skeleton.node_width = 0.9
     skeleton.leaf_angle = 0
     skeleton.density = 2
@@ -69,7 +79,14 @@ def thrust_network(lines):
         if min(np.linalg.norm(foot - xy) for foot in feet) < 1.05:
             form.vertex_attribute(vertex, "is_support", True)
     form.update_boundaries()
+    # free edges as stiff cables (20 times the force density inside), so they relax to smooth, shallow arcs and the
+    # quads stay even
+    for edge in form.edges_where(_is_edge=True):
+        if sum(1 for f in form.edge_faces(edge) if f is not None and form.face_attribute(f, "_is_loaded")) == 1:
+            form.edge_attribute(edge, "q", 20.0)
     relax_boundary_openings(form, list(form.vertices_where(is_support=True)))
+    for edge in form.edges():
+        form.edge_attribute(edge, "q", 1.0)
     force = ForceDiagram.from_formdiagram(form)
     for edge in form.edges_where(_is_edge=True):
         form.edge_attribute(edge, "lmin", 0.3 * form.edge_length(edge))
@@ -84,10 +101,9 @@ for name, (skeleton, form, force, scale) in results.items():
     edges = list(form.edges_where(_is_edge=True))
     print(f"4. {name}: {len(graphs[name])} lines, {skeleton.pattern.number_of_faces()} quads, {len(list(form.vertices_where(is_support=True)))} supports, largest angle {max(form.edges_attribute('_a', keys=edges)):.2f} deg, force scale {scale:.2f}")
 
+
 # viewer: the six thrust networks on a grid, each above its spine graph, every edge coloured by its horizontal force
 # on one ramp for all six
-
-
 def ramp(i):
     i = min(1.0, i)
     return Color.from_i(i).darkened(30 * max(0.0, 1.0 - abs(i - 0.75) / 0.2))
