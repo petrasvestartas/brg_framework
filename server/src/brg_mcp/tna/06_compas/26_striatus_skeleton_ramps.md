@@ -1,0 +1,535 @@
+Skeleton ramps, tna_striatus_skeleton_ramps.py: smooth ramps from the skeleton pipeline of `mcp_brg_tna_compas_striatus_topologies`, the feet lifted to different heights in vertical equilibrium, and cut into blocks as in `mcp_brg_tna_compas_striatus_skeleton_bridges`.
+
+In vertical equilibrium the supports of the thrust network need not lie on one level. Here every leaf of the graph
+carries its height as its z: TNA keeps those supports where they are and finds the compression-only network between
+them for a given crown height. The deck becomes a smooth ramp from one level to another, cut into the blocks of step 5,
+a key block at every branch and blocks of about 1.25 m everywhere else; a lifted foot simply rests on its terrace, which
+takes its thrust.
+
+- curved ramp: a ramp turning through a quarter circle, from the ground to a terrace 2.4 m up.
+- Y ramp: two arms on the ground, one arm to a terrace 2.4 m up.
+- X spiral: four arms at 0, 0.8, 1.6 and 2.4 m.
+- H split level: two feet on the ground, two on a terrace 2 m up.
+- ring 3 terraces: three legs at 0, 1.2 and 2.4 m around an opening.
+- star spiral: six arms climbing by 0.5 m, from 0 to 2.5 m.
+
+The script carries the functions of the topologies and bridges examples, so it is one file.
+
+Source: `examples/striatus/06_skeleton_ramps.py` of https://github.com/petrasvestartas/template_tiling. Form finding and stereotomy after Bhooshan et al., "The Striatus bridge", Architecture, Structures and Construction 2, 2022, Figs. 9 and 10.
+
+Result: Result: curved ramp 13 deck and 15 balustrade blocks, Y ramp 35 and 30, X spiral 48 and 32, H split level 55 and 37, ring 3 terraces 38 and 44, star spiral 67 and 38; the six ramps in grey with their joints outlined, seen low to show their rise.
+
+Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_skeleton 2.0.1`, `compas_viewer 2.0.2`.
+
+```python
+import math
+
+import numpy as np
+from compas.colors import Color
+from compas.datastructures import Mesh
+from compas.geometry import Line
+from compas.geometry import Translation
+from compas_skeleton.datastructures import Skeleton
+from compas_tna.diagrams import ForceDiagram
+from compas_tna.diagrams import FormDiagram
+from compas_tna.equilibrium import horizontal_nodal
+from compas_tna.equilibrium import relax_boundary_openings
+from compas_tna.equilibrium import vertical_from_zmax
+from compas_viewer import Viewer
+
+
+def polar(radius, angle):
+    return [radius * math.cos(math.radians(angle)), radius * math.sin(math.radians(angle)), 0]
+
+
+def ring(corners, legs):
+    """A closed loop of lines through the corners, and a leg from every corner outward, `legs` times as far out."""
+    loop = [Line(corners[i], corners[(i + 1) % len(corners)]) for i in range(len(corners))]
+    return loop + [Line(p, [legs * p[0], legs * p[1], 0]) for p in corners]
+
+
+def split(lines, length=1.5):
+    """Every line cut into segments of about `length`, so that the pattern has rows of even size along the walkway."""
+    segments = []
+    for line in lines:
+        count = max(1, round(line.length / length))
+        points = [line.point_at(i / count) for i in range(count + 1)]
+        segments += [Line(a, b) for a, b in zip(points, points[1:])]
+    return segments
+
+
+def thrust_network(lines, zmax=2.2):
+    """compas_skeleton pattern of the graph, then TNA as in step 3. Returns the skeleton, form, force and scale. The
+    height of every foot is the z of its leaf of the graph (0 on the ground), and `zmax` the height of the crown."""
+    plan = [Line([*line.start[:2], 0], [*line.end[:2], 0]) for line in lines]
+    skeleton = Skeleton(split(plan))
+    skeleton.node_width = 0.9
+    skeleton.leaf_angle = 0
+    skeleton.density = 2
+    ends = [p for line in lines for p in (line.start, line.end)]
+    feet = [np.array(p) for p in ends if sum(np.allclose(p[:2], q[:2]) for q in ends) == 1]  # the leaves of the graph
+    form = FormDiagram.from_mesh(skeleton.pattern)
+    for vertex in form.vertices():
+        form.vertex_attribute(vertex, "t", 0.16)
+    for vertex in form.vertices_on_boundary():
+        xy = np.array(form.vertex_coordinates(vertex)[:2])
+        distance, foot = min((np.linalg.norm(foot[:2] - xy), k) for k, foot in enumerate(feet))
+        if distance < 1.05:
+            form.vertex_attributes(vertex, ["is_support", "z"], [True, feet[foot][2]])
+    form.update_boundaries()
+    # free edges as stiff cables (20 times the force density inside), so they relax to smooth, shallow arcs and the
+    # quads stay even
+    for edge in form.edges_where(_is_edge=True):
+        if sum(1 for f in form.edge_faces(edge) if f is not None and form.face_attribute(f, "_is_loaded")) == 1:
+            form.edge_attribute(edge, "q", 20.0)
+    relax_boundary_openings(form, list(form.vertices_where(is_support=True)))
+    for edge in form.edges():
+        form.edge_attribute(edge, "q", 1.0)
+    force = ForceDiagram.from_formdiagram(form)
+    for edge in form.edges_where(_is_edge=True):
+        form.edge_attribute(edge, "lmin", 0.3 * form.edge_length(edge))
+    for _ in range(40):
+        horizontal_nodal(form, force, alpha=95, kmax=200)
+    form, scale = vertical_from_zmax(form, zmax, density=15.0, kmax=300)
+    return skeleton, form, force, scale
+
+
+DEPTH = 0.16
+SECTION = np.array([[0.0, -0.08], [0.35, -0.08], [0.0, 1.0], [-0.14, 1.0], [-0.1, 0.5], [0.0, 0.08]])  # out of the deck, up, in metres: wide at the foot, leaning in
+KEY, SIZE = 1.6, 1.25  # the size of the key block at a branch and of the other blocks, in metres
+
+
+def surface(skeleton, form, lines):
+    """The thrust network as a mesh cut along the joints of the deck blocks, and the block of every face.
+
+    The joints are drawn in the plan of the thrust network, where the blocks have their size. At every branch the key
+    block is a disc of KEY m around the node, ringed by voussoirs of about SIZE m: rings SIZE m wide, cut by rays into
+    pieces about SIZE m long, staggered from ring to ring. Along the walkways each half, on one side of the spine, is
+    cut straight across into pieces of about SIZE m, the two halves staggered by half a piece. The faces of the
+    network are split exactly on these lines and circles, so the joints are smooth, and blocks too small to stand on
+    their own join their neighbour."""
+    coarse, pattern = skeleton.mesh, skeleton.pattern
+    lines = [Line([*line.start[:2], 0], [*line.end[:2], 0]) for line in lines]  # the graph in plan
+    # 1. every face of the pattern: its coarse face and its centre in the (u, v) square of that face
+    cells = [(f, [(0, 0), (1, 0), (1, 1), (0, 1)]) for f in coarse.faces()]
+    for _ in range(skeleton.density):  # the order in which mesh.subdivided adds the faces
+        cells = [(f, [np.mean([c[i - 1], c[i]], axis=0), c[i], np.mean([c[i], c[(i + 1) % len(c)]], axis=0), np.mean(c, axis=0)]) for f, c in cells for i in range(len(c))]
+    cell = dict(zip(sorted(pattern.faces()), cells))
+    graph = skeleton.graph
+
+    def node_at(point):
+        return next(n for n in graph.nodes() if np.allclose(graph.node_coordinates(n)[:2], point[:2]))
+
+    def line_of(face):  # the line of the graph and the side of it of a face of the pattern
+        f, c = cell[face]
+        vertices = coarse.face_vertices(f)
+        i = next(i for i in range(4) if coarse.vertex_attribute(vertices[i], "node") is not None and coarse.vertex_attribute(vertices[(i + 1) % 4], "node") is not None)
+        corner = [(0, 0), (1, 0), (1, 1), (0, 1)]
+        p, q = np.array(corner[i], float), np.array(corner[(i + 1) % 4], float)
+        u = (np.mean(c, axis=0) - p) @ (q - p)
+        a, b = (np.array(graph.node_coordinates(coarse.vertex_attribute(vertices[j % 4], "node"))) for j in (i, i + 1))
+        x = a * (1 - u) + b * u
+        for k, line in enumerate(lines):
+            start, end = np.array(line.start), np.array(line.end)
+            t = (x - start) @ (end - start) / ((end - start) @ (end - start))
+            if -1e-6 < t < 1 + 1e-6 and np.linalg.norm(start + t * (end - start) - x) < 1e-6:
+                d, e = (end - start)[:2], (np.array(pattern.face_centroid(face)) - start)[:2]
+                return k, 1 if d[0] * e[1] - d[1] * e[0] > 0 else -1
+
+    # 2. the mesh of the loaded faces of the form diagram, with the corners of the feet that the form diagram leaves
+    # out put back at the height of their foot, so that every foot is a straight edge
+    loaded = [face for face in form.faces() if form.face_attribute(face, "_is_loaded")]
+    origin = {}
+    for face in loaded:
+        vertices = set(form.face_vertices(face))
+        origin[face] = next(f for f in pattern.vertex_faces(next(iter(vertices))) if vertices <= set(pattern.face_vertices(f)))
+
+    def xyz(v):
+        if form.has_vertex(v):
+            return form.vertex_coordinates(v)
+        return pattern.vertex_coordinates(v)[:2] + [form.vertex_attribute(next(w for w in pattern.vertex_neighbors(v) if form.has_vertex(w)), "z")]
+
+    def plan(v):  # a vertex of the pattern in the plan of the thrust network
+        return np.array(xyz(v)[:2])
+
+    # 3. the chains of lines between branches and feet, their spines in the plan of the thrust network
+    ends = [tuple(np.round(p[:2], 6)) for line in lines for p in (line.start, line.end)]
+    degree = {p: ends.count(p) for p in ends}
+    chains, done = [], set()
+    for k0 in range(len(lines)):
+        if k0 in done:
+            continue
+        chain = [(k0, 1)]  # walk both ways from a line through points where only two lines meet
+        for direction in (1, -1):
+            k, sign = k0, direction
+            while True:
+                point = ends[2 * k + (1 if sign > 0 else 0)]
+                if degree[point] != 2:
+                    break
+                k = next(j for j in range(len(lines)) if j != k and point in ends[2 * j : 2 * j + 2])
+                if k == k0:
+                    break
+                sign = 1 if ends[2 * k] == point else -1
+                chain = chain + [(k, sign)] if direction > 0 else [(k, -sign)] + chain
+        done.update(k for k, _ in chain)
+        chains.append(chain)
+    spines, member = [], {}
+    for c, chain in enumerate(chains):
+        points = []
+        for k, sign in chain:
+            line = lines[k]
+            on = [
+                n
+                for n in graph.nodes()
+                if np.linalg.norm(np.cross(np.array(graph.node_coordinates(n)) - line.start, line.direction)) < 1e-6
+                and -1e-6 < (np.array(graph.node_coordinates(n)) - line.start) @ line.direction < line.length + 1e-6
+            ]
+            on.sort(key=lambda n: sign * ((np.array(graph.node_coordinates(n)) - line.start) @ line.direction))
+            spine = [next(v for v in coarse.vertices() if coarse.vertex_attribute(v, "node") == n) for n in on]
+            points += [plan(v) for v in spine][1 if points else 0 :]
+            member[k] = (c, sign)
+        spines.append(np.array(points))
+
+    # 4. the branches: a key disc and rings of voussoirs out to the walkways
+    branches = []
+    for p, count in degree.items():
+        if count > 2:
+            spine = next(v for v in coarse.vertices() if coarse.vertex_attribute(v, "node") == node_at(p))
+            centre = plan(spine)
+            reach = max(np.linalg.norm(plan(v) - centre) for f in coarse.vertex_faces(spine) for v in coarse.face_vertices(f))
+            rings = max(1, math.ceil((reach - KEY / 2) / SIZE - 0.25))
+            branches.append((centre, p, rings))
+    cuts = []  # lines (point, normal) and circles (centre, radius), each with the box of the plan where it cuts
+
+    def box(*points, margin=0.05):
+        points = np.array(points)
+        return points.min(axis=0) - margin, points.max(axis=0) + margin
+
+    def sectors(r):
+        return max(3, math.ceil(2 * math.pi * (KEY / 2 + (r + 1) * SIZE) / SIZE))
+
+    for centre, p, rings in branches:
+        for r in range(rings + 1):
+            radius = KEY / 2 + r * SIZE
+            cuts.append(("circle", centre, radius, box(centre - radius, centre + radius)))
+        for r in range(rings):
+            count = sectors(r)
+            for s in range(count):
+                angle = 2 * math.pi * (s + 0.5 * (r % 2)) / count
+                d = np.array([math.cos(angle), math.sin(angle)])
+                cuts.append(("line", centre, np.array([-d[1], d[0]]), box(centre + (KEY / 2 + r * SIZE) * d, centre + (KEY / 2 + (r + 1) * SIZE) * d)))
+    radii = {tuple(p): KEY / 2 + rings * SIZE for _, p, rings in branches}
+
+    def along(c):  # the arc length of the spine of a chain at each of its points, and where its pieces begin and end
+        points = spines[c]
+        s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
+        first, last = ends[2 * chains[c][0][0] + (0 if chains[c][0][1] > 0 else 1)], ends[2 * chains[c][-1][0] + (1 if chains[c][-1][1] > 0 else 0)]
+        return s, radii.get(first, 0.0), s[-1] - radii.get(last, 0.0)
+
+    def at(c, length):  # the point and the tangent of the spine of a chain at an arc length
+        points = spines[c]
+        s, _, _ = along(c)
+        i = min(max(np.searchsorted(s, length) - 1, 0), len(points) - 2)
+        t = (points[i + 1] - points[i]) / np.linalg.norm(points[i + 1] - points[i])
+        return points[i] + (length - s[i]) * t, t
+
+    joints = {}  # the cuts across each half of a chain
+    for c in range(len(chains)):
+        s, lo, hi = along(c)
+        count = max(1, round((hi - lo) / SIZE))
+        piece = (hi - lo) / count
+        for side in (1, -1):
+            joints[c, side] = []
+            for i in range(1, count + (1 if side > 0 else 0)):
+                point, t = at(c, lo + piece * (i - (0.5 if side > 0 else 0)))
+                out = side * np.array([-t[1], t[0]])
+                joints[c, side].append((point, t))
+                cuts.append(("line", point, t, box(point - 0.3 * out, point + 3.0 * out)))
+
+    def block(polygon, k, side):  # the block of a piece of a face of line k on one side of it
+        points = np.array(polygon)[:, :2]
+
+        def beyond(g):  # the side of a cut that a piece lies on, from the point of it furthest from the cut
+            return g[np.argmax(np.abs(g))] > 0
+
+        near = []
+        for i, (centre, p, rings) in enumerate(branches):
+            d = np.linalg.norm(points - centre, axis=1)
+            if not beyond(d - (KEY / 2 + rings * SIZE)):
+                near.append((d.mean(), i, d))
+        if near:
+            _, i, d = min(near, key=lambda x: x[0])
+            if not beyond(d - KEY / 2):
+                return ("key", i)
+            centre = branches[i][0]
+            r = int(((d.min() + d.max()) / 2 - KEY / 2) // SIZE)
+            angles = np.arctan2(points[:, 1] - centre[1], points[:, 0] - centre[0])
+            angles = angles[0] + (angles - angles[0] + math.pi) % (2 * math.pi) - math.pi
+            angle = ((angles.min() + angles.max()) / 2) % (2 * math.pi)
+            return ("ring", i, r, int(angle / (2 * math.pi) * sectors(r) - 0.5 * (r % 2)) % sectors(r))
+        c, sign = member[k]
+        return ("walk", c, side * sign, sum(1 for point, t in joints[c, side * sign] if beyond((points - point) @ t)))
+
+    # 5. the faces split on every cut, as triangles of the thrust network
+    def value(cut, p):
+        kind, a, b, _ = cut
+        return (p[:2] - a) @ b if kind == "line" else np.linalg.norm(p[:2] - a) - b
+
+    def crossing(cut, p, q, gp, gq):
+        t = gp / (gp - gq)
+        if cut[0] == "circle":  # the root of the circle on the edge, closest to the linear guess
+            d, e = q[:2] - p[:2], p[:2] - cut[1]
+            a, b, c = d @ d, 2 * d @ e, e @ e - cut[2] ** 2
+            root = math.sqrt(max(b * b - 4 * a * c, 0.0))
+            t = min(((-b + root) / (2 * a), (-b - root) / (2 * a)), key=lambda x: abs(x - t))
+        return p + t * (q - p)
+
+    def halve(polygon, cut):
+        g = [value(cut, p) for p in polygon]
+        if min(g) > -1e-9 or max(g) < 1e-9:
+            return [polygon]
+        upper, lower = [], []
+        for i, p in enumerate(polygon):
+            q, gp, gq = polygon[(i + 1) % len(polygon)], g[i], g[(i + 1) % len(polygon)]
+            if gp >= -1e-9:
+                upper.append(p)
+            if gp <= 1e-9:
+                lower.append(p)
+            if (gp > 1e-9 and gq < -1e-9) or (gp < -1e-9 and gq > 1e-9):
+                x = crossing(cut, p, q, gp, gq)
+                upper.append(x)
+                lower.append(x)
+        return [part for part in (upper, lower) if len(part) > 2]
+
+    pieces = []
+    for face in loaded:
+        k, side = line_of(origin[face])
+        corners = [np.array(xyz(v) + [1.0 if not form.has_vertex(v) or form.vertex_attribute(v, "is_support") else 0.0]) for v in pattern.face_vertices(origin[face])]
+        triangles = [[corners[0], corners[i], corners[i + 1]] for i in range(1, len(corners) - 1)]
+        for cut in cuts:
+            lo, hi = cut[3]
+            parts = []
+            for polygon in triangles:
+                points = np.array(polygon)[:, :2]
+                if (points.max(axis=0) >= lo).all() and (points.min(axis=0) <= hi).all():
+                    parts += halve(polygon, cut)
+                else:
+                    parts.append(polygon)
+            triangles = parts
+        pieces += [(polygon, block(polygon, k, side)) for polygon in triangles]
+
+    # 6. one mesh: the points welded, and every point that lies on an edge of a neighbour put into that edge
+    index, points = {}, []
+    for polygon, _ in pieces:
+        for p in polygon:
+            key = tuple(np.round(p[:2], 5))
+            if key not in index:
+                index[key] = len(points)
+                points.append(p)
+    points = np.array(points)
+    grid = {}
+    for i, p in enumerate(points):
+        grid.setdefault(tuple((p[:2] // 0.25).astype(int)), []).append(i)
+    faces, owner = [], []
+    for polygon, label in pieces:
+        loop = [index[tuple(np.round(p[:2], 5))] for p in polygon]
+        face = []
+        for a, b in zip(loop, loop[1:] + loop[:1]):
+            face.append(a)
+            pa, pb = points[a][:2], points[b][:2]
+            lo, hi = (np.minimum(pa, pb) // 0.25).astype(int), (np.maximum(pa, pb) // 0.25).astype(int)
+            between = []
+            for gx in range(lo[0], hi[0] + 1):
+                for gy in range(lo[1], hi[1] + 1):
+                    for i in grid.get((gx, gy), []):
+                        d = pb - pa
+                        t = (points[i][:2] - pa) @ d / (d @ d)
+                        if i not in (a, b) and 1e-6 < t < 1 - 1e-6 and np.linalg.norm(pa + t * d - points[i][:2]) < 1e-6:
+                            between.append((t, i))
+            face += [i for _, i in sorted(between)]
+        face = [v for i, v in enumerate(face) if v != face[i - 1]]
+        if len(face) > 2:
+            faces.append(face)
+            owner.append(label)
+    mesh = Mesh.from_vertices_and_faces(points[:, :3].tolist(), faces)
+    supports = {i for i, p in enumerate(points) if p[3] > 0.999}
+    # 7. blocks too small to stand on their own join the neighbour they share the longest joint with
+    while True:
+        area = {}
+        for f, o in zip(mesh.faces(), owner):
+            area[o] = area.get(o, 0.0) + mesh.face_area(f)
+        small = min(area, key=area.get)
+        if area[small] > 0.3 * SIZE * SIZE or len(area) == 1:
+            break
+        shared = {}
+        for f, o in zip(mesh.faces(), owner):
+            if o == small:
+                for u, v in mesh.face_halfedges(f):
+                    g = mesh.halfedge_face((v, u))
+                    if g is not None and owner[g] != small:
+                        shared[owner[g]] = shared.get(owner[g], 0.0) + mesh.edge_length((u, v))
+        if not shared:
+            break
+        into = max(shared, key=shared.get)
+        owner = [into if o == small else o for o in owner]
+    return mesh, owner, supports
+
+
+def solid(faces, upper, lower):
+    """A closed mesh between two copies of a patch of faces: `upper` and `lower` give each vertex its two points."""
+    used = sorted({v for face in faces for v in face})
+    index = {v: i for i, v in enumerate(used)}
+    count = len(used)
+    polygons = [[index[v] for v in face] for face in faces] + [[count + index[v] for v in reversed(face)] for face in faces]
+    halfedges = {(a, b) for face in faces for a, b in zip(face, face[1:] + face[:1])}
+    polygons += [[index[b], index[a], count + index[a], count + index[b]] for a, b in halfedges if (b, a) not in halfedges]
+    return Mesh.from_vertices_and_faces([list(upper[v]) for v in used] + [list(lower[v]) for v in used], polygons)
+
+
+def deck_blocks(mesh, owner):
+    """One closed block per patch of faces: the patch thickened by DEPTH along the vertex normals."""
+    points = np.array(mesh.vertices_attributes("xyz"))
+    normals = np.array([mesh.vertex_normal(v) for v in mesh.vertices()])
+    top, bottom = points + 0.5 * DEPTH * normals, points - 0.5 * DEPTH * normals
+    patches = sorted(set(owner), key=str)
+    return [solid([mesh.face_vertices(f) for f, o in zip(mesh.faces(), owner) if o == patch], top, bottom) for patch in patches]
+
+
+def free_edges(mesh, supports):
+    """The free edges of the deck as chains of vertices from support to support, or closed loops around openings."""
+    chains = []
+    for loop in mesh.vertices_on_boundaries():
+        loop = loop[:-1] if loop[0] == loop[-1] else loop
+        if not supports.intersection(loop):
+            chains.append(loop + loop[:1])
+            continue
+        k = next(i for i, v in enumerate(loop) if v in supports and loop[i - 1] not in supports)
+        loop = loop[k:] + loop[:k]
+        chain = []
+        for i, v in enumerate(loop + loop[:1]):
+            if v in supports:
+                if len(chain) > 1:
+                    chains.append(chain + [v])
+                chain = []
+            else:
+                chain = chain or [loop[i - 1]]
+                chain.append(v)
+    return chains
+
+
+def balustrade_blocks(mesh, chain, owner):
+    """The wall on one free edge: a plumb section at every vertex, its tangent averaged over four edges, one side out
+    of the deck for the whole edge, cut halfway between the deck joints along it so that the joints are staggered,
+    every block lofted through its sections."""
+    points = np.array(mesh.vertices_attributes("xyz"))
+    closed = chain[0] == chain[-1]
+    n = len(chain)
+    along = []
+    for i in range(n):
+        j, k = (i - 2, i + 2) if closed else (max(i - 2, 0), min(i + 2, n - 1))
+        along.append(points[chain[k % (n - 1) if closed else k]] - points[chain[j % (n - 1) if closed else j]])
+    frames = []
+    for t in along:  # the walls stand plumb, as on Striatus
+        t = t / np.linalg.norm(t)
+        z = np.array([0.0, 0.0, 1.0]) - t * t[2]
+        z /= np.linalg.norm(z)
+        frames.append((np.cross(z, t), z))
+    inner = [np.mean([mesh.face_centroid(f) for f in mesh.vertex_faces(v)], axis=0) for v in chain]
+    side = 1.0 if sum(out @ (points[v] - c) for (out, _), v, c in zip(frames, chain, inner)) > 0 else -1.0
+    frames = [(side * out, z) for out, z in frames]
+    sections = [[points[v] + x * out + y * z for x, y in SECTION] for v, (out, z) in zip(chain, frames)]
+    # the deck block along every edge of the chain, and the joints where it changes
+    face_of = {}
+    for f, block in zip(mesh.faces(), owner):
+        for a, b in mesh.face_halfedges(f):
+            face_of[a, b] = face_of[b, a] = block
+    blocks = [face_of[a, b] for a, b in zip(chain, chain[1:])]
+    joints = [0] + [i for i in range(1, len(blocks)) if blocks[i] != blocks[i - 1]] + [len(blocks)]
+    s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points[chain], axis=0), axis=1))])
+    middles = [int(np.argmin(np.abs(s - (s[a] + s[b]) / 2))) for a, b in zip(joints, joints[1:])]
+    cuts = sorted({0, n - 1} | {c for c in middles if 0 < c < n - 1})
+    cuts = [c for i, c in enumerate(cuts) if i == 0 or c == n - 1 or s[c] - s[cuts[i - 1]] > 0.3]
+    if len(cuts) > 2 and s[cuts[-1]] - s[cuts[-2]] < 0.3:
+        cuts.pop(-2)
+    walls = []
+    for start, end in zip(cuts, cuts[1:]):
+        rings = sections[start : end + 1]
+        count = len(SECTION)
+        polygons = []
+        for r in range(len(rings) - 1):
+            p, q = r * count, (r + 1) * count
+            polygons += [[p + i, p + (i + 1) % count, q + (i + 1) % count, q + i] for i in range(count)]
+        polygons += [list(range(count))[::-1], list(range((len(rings) - 1) * count, len(rings) * count))]
+        walls.append(Mesh.from_vertices_and_faces([p.tolist() for ring in rings for p in ring], polygons))
+    return walls
+
+
+def materialise(skeleton, form, lines):
+    """Deck and balustrade blocks of one thrust network, and its tension ties as lines on the ground."""
+    mesh, owner, supports = surface(skeleton, form, lines)
+    return {
+        "deck": deck_blocks(mesh, owner),
+        "balustrades": [block for chain in free_edges(mesh, supports) for block in balustrade_blocks(mesh, chain, owner)],
+        "ties": [Line([*line.start[:2], 0.0], [*line.end[:2], 0.0]) for line in lines],
+    }
+
+
+def show(bridges, spacing=22.0, columns=3, view=None):
+    """The bridges on a grid in compas_viewer: blocks in grey, darker for the balustrades, their
+    joints outlined, the tension ties as thin black lines on the ground. `view` is an optional camera target and
+    position."""
+    viewer = Viewer()
+    viewer.config.renderer.show_grid = False
+    for k, (name, parts) in enumerate(bridges.items()):
+        move = Translation.from_vector([spacing * (k % columns), -spacing * (k // columns), 0])
+        group = viewer.scene.add_group(name=name)
+        for key, shade in (("deck", 70), ("balustrades", 45)):
+            for block in parts[key]:
+                group.add(block.transformed(move), facecolor=Color.grey().lightened(shade), show_lines=False)
+                for edge in block.edges():
+                    faces = block.edge_faces(edge)
+                    if None not in faces and abs(np.dot(block.face_normal(faces[0]), block.face_normal(faces[1]))) < 0.5:
+                        group.add(Line(*block.edge_coordinates(edge)).transformed(move), linecolor=Color.grey().darkened(50), linewidth=1)
+        for tie in parts["ties"]:
+            group.add(tie.transformed(move), linecolor=Color.black(), linewidth=2)
+    rows = (len(bridges) + columns - 1) // columns
+    middle = [spacing * (columns - 1) / 2, -spacing * (rows - 1) / 2, 0]
+    target, position = view or (middle, [middle[0], middle[1] - 2.5 * spacing, 2.5 * spacing])
+    viewer.renderer.camera.target = target
+    viewer.renderer.camera.position = position
+    viewer.show()
+
+
+def leg(angle, length, height, start=(0, 0)):
+    """A line in plan from `start` out at `angle`, its leaf at `height`."""
+    end = [start[0] + length * math.cos(math.radians(angle)), start[1] + length * math.sin(math.radians(angle)), height]
+    return Line([start[0], start[1], 0], end)
+
+
+# 1. the ramp graphs: (lines with the height of every foot as the z of its leaf, height of the crown), in metres
+corners = [polar(3.5, a) for a in (90, 210, 330)]
+arc = [polar(6, a) for a in range(-90, 1, 30)]  # a turning flight in plan, its upper end on the terrace
+arc[-1][2] = 2.4
+ramps = {
+    "curved ramp": ([Line(a, b) for a, b in zip(arc[:-1], arc[1:])], 2.8),
+    "Y ramp": ([leg(90, 6, 2.4), leg(210, 6, 0), leg(330, 6, 0)], 3.0),
+    "X spiral": ([leg(45 + 90 * k, 6, 0.8 * k) for k in range(4)], 3.1),
+    "H split level": ([Line([-3, 0, 0], [3, 0, 0])] + [Line([3 * s, 0, 0], [6 * s, 4 * t, 1.0 * (1 + s)]) for s in (-1, 1) for t in (-1, 1)], 2.8),
+    "ring 3 terraces": (ring(corners, 2.2)[:3] + [Line(p, [2.2 * p[0], 2.2 * p[1], 1.2 * k]) for k, p in enumerate(corners)], 3.1),
+    "star spiral": ([leg(60 * k, 6, 0.5 * k) for k in range(6)], 3.2),
+}
+
+# 2. thrust networks with the feet at their heights, then the blocks of step 5
+results = {name: thrust_network(lines, zmax) for name, (lines, zmax) in ramps.items()}
+built = {name: materialise(skeleton, form, ramps[name][0]) for name, (skeleton, form, force, scale) in results.items()}
+for parts in built.values():
+    parts["ties"] = []  # the terraces take the thrust of the lifted feet, so no ties on the ground
+for name, (skeleton, form, force, scale) in results.items():
+    edges = list(form.edges_where(_is_edge=True))
+    parts = built[name]
+    print(f"6. {name}: largest angle {max(form.edges_attribute('_a', keys=edges)):.2f} deg, {len(parts['deck'])} deck blocks, {len(parts['balustrades'])} balustrade blocks")
+
+# viewer: the six ramps on a grid, as the bridges of step 5
+if SHOW_RAMPS:
+    show(built, view=([22, -11, 1], [22, -72, 34]))  # low, to see the rise of the ramps
+```
