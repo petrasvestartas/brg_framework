@@ -41,6 +41,18 @@ def ring(corners, legs):
     return loop + [Line(p, [legs * p[0], legs * p[1], 0]) for p in corners]
 
 
+def tree():
+    """An uneven forked Y: a long trunk, a short arm that forks at once and a long arm that forks late and wide."""
+    lines = [Line(centre, polar(5.5, 100))]
+    for angle, arm, legs, spread in ((200, 2.2, (3.0, 4.0), (-30, 45)), (320, 4.0, (2.5, 3.5), (-50, 25))):
+        node = polar(arm, angle)
+        lines.append(Line(centre, node))
+        for length, turn in zip(legs, spread):
+            a = math.radians(angle + turn)
+            lines.append(Line(node, [node[0] + length * math.cos(a), node[1] + length * math.sin(a), 0]))
+    return lines
+
+
 # 1. the spine graphs, in metres
 centre = [0, 0, 0]
 graphs = {
@@ -50,6 +62,17 @@ graphs = {
     "H": [Line([-3, 0, 0], [3, 0, 0])] + [Line([3 * s, 0, 0], [6 * s, 4 * t, 0]) for s in (-1, 1) for t in (-1, 1)],
     "ring 3": ring([polar(3.5, a) for a in (90, 210, 330)], 2.2),
     "ring 4": ring([[-3, -3, 0], [3, -3, 0], [3, 3, 0], [-3, 3, 0]], 2),
+    "tree": tree(),
+    "comb": [Line([-6, 1, 0], [-2.5, 0, 0]), Line([-2.5, 0, 0], [2, 0, 0]), Line([2, 0, 0], [5.5, 2.5, 0]), Line([-2.5, 0, 0], [-4, -4.5, 0]), Line([2, 0, 0], [3.5, -5.5, 0])],
+    "chain": [
+        Line([-5, 1, 0], [0, -0.5, 0]),
+        Line([0, -0.5, 0], [4.5, 1.5, 0]),
+        Line([-5, 1, 0], [-8, 4, 0]),
+        Line([-5, 1, 0], [-7, -3.5, 0]),
+        Line([0, -0.5, 0], [1, -5.5, 0]),
+        Line([4.5, 1.5, 0], [7.5, 4, 0]),
+        Line([4.5, 1.5, 0], [6.5, -2.5, 0]),
+    ],
 }
 
 
@@ -71,9 +94,12 @@ WALK = 1.0  # the narrowest a walkway may be, before the bridge is scaled, in me
 
 
 def narrowest(form, plan):
-    """How near the free edges come to the spine graph in plan, away from the feet: half the narrowest walkway."""
+    """How near the free edges come to the spine graph in plan, away from the feet and the nodes: half the narrowest
+    walkway."""
     spans = [(np.array(line.start[:2]), np.array(line.end[:2])) for line in plan]
+    ends = [tuple(np.round(p[:2], 6)) for line in plan for p in (line.start, line.end)]
     feet = [np.array(form.vertex_coordinates(v)[:2]) for v in form.vertices_where(is_support=True)]
+    feet += [np.array(p) for p in set(ends) if ends.count(p) >= 3]  # and away from the nodes, where the edge turns
     near = []
     for edge in form.edges_where(_is_edge=True):
         if sum(1 for f in form.edge_faces(edge) if f is not None and form.face_attribute(f, "_is_loaded")) == 1:
@@ -153,8 +179,8 @@ for name, (skeleton, form, force, scale) in results.items():
     )
 
 
-# viewer: the six thrust networks on a grid, each above its spine graph, every edge coloured by its horizontal force
-# on one ramp for all six
+# viewer: the nine thrust networks on a grid, each above its spine graph, every edge coloured by its horizontal force
+# on one ramp for all nine
 def ramp(i):
     i = min(1.0, i)
     return Color.from_i(i).darkened(30 * max(0.0, 1.0 - abs(i - 0.75) / 0.2))
@@ -177,7 +203,8 @@ for k, (name, (skeleton, form, force, scale)) in enumerate(results.items()):
         group.add(Line([*line.start[:2], floor], [*line.end[:2], floor]).transformed(move), linecolor=Color.black(), linewidth=3)
     for edge, h in zip(form.edges_where(_is_edge=True), forces[name]):
         group.add(Line(*form.edge_coordinates(edge)).transformed(move), linecolor=ramp((h - low) / (high - low)), linewidth=2)
-viewer.renderer.camera.target = [spacing, -spacing / 2, 0]
-viewer.renderer.camera.position = [spacing, -2.6 * spacing, 2.2 * spacing]
+rows = (len(results) + 2) // 3
+viewer.renderer.camera.target = [spacing, -spacing * (rows - 1) / 2, 0]
+viewer.renderer.camera.position = [spacing, -spacing * (rows - 1) / 2 - 2.6 * spacing, 2.2 * spacing + 0.6 * spacing * (rows - 2)]
 viewer.show()
 ```

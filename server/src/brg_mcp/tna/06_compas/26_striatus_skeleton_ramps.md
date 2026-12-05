@@ -3,9 +3,9 @@ Skeleton ramps, tna_striatus_skeleton_ramps.py: smooth ramps from the skeleton p
 In vertical equilibrium the supports of the thrust network need not lie on one level. Here every leaf of the graph
 carries its height as its z: TNA keeps those supports where they are and finds the compression-only network between
 them for a given crown height. The deck becomes a smooth ramp from one level to another at the pitch of an ordinary
-stair, 30 to 35 degrees over arms about 6 m long, cut into the blocks of step 5, one per segment of the skeleton with
-straight joints; every balustrade ends in a steel shoe on its level, and the terraces take the thrust of the lifted
-feet.
+stair, 30 to 35 degrees over arms about 6 m long, cut into the deck blocks of step 5. On the deck sit ordinary steps,
+17 cm risers straight across the walkway, flat treads and open sides with no balustrades; the terraces take the
+thrust of the lifted feet.
 
 - stairwell: flights around an open well, two from the ground and two from the upper floor 3.6 m up.
 - Y ramp: two arms on the ground, one arm to a terrace 3.6 m up.
@@ -18,7 +18,7 @@ The script carries the functions of the topologies and bridges examples, so it i
 
 Source: `examples/striatus/06_skeleton_ramps.py` of https://github.com/petrasvestartas/template_tiling. Form finding and stereotomy after Bhooshan et al., "The Striatus bridge", Architecture, Structures and Construction 2, 2022, Figs. 9 and 10.
 
-Result: Result: stairwell 20 deck and 45 balustrade blocks, Y ramp 9 and 21, X spiral 12 and 28, H split level 16 and 36, ring 3 terraces 15 and 32, stairwell spiral 20 and 45; the six ramps in grey with their joints outlined.
+Result: Result: stairwell 20 deck blocks, Y ramp 9, X spiral 12, H split level 16, ring 3 terraces 15, stairwell spiral 20, each topped by ordinary 17 cm steps with open sides; the six stairs in grey with their edges outlined.
 
 Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_skeleton 2.0.1`, `compas_viewer 2.0.2`.
 
@@ -49,6 +49,18 @@ def ring(corners, legs):
     return loop + [Line(p, [legs * p[0], legs * p[1], 0]) for p in corners]
 
 
+def tree():
+    """An uneven forked Y: a long trunk, a short arm that forks at once and a long arm that forks late and wide."""
+    lines = [Line(centre, polar(5.5, 100))]
+    for angle, arm, legs, spread in ((200, 2.2, (3.0, 4.0), (-30, 45)), (320, 4.0, (2.5, 3.5), (-50, 25))):
+        node = polar(arm, angle)
+        lines.append(Line(centre, node))
+        for length, turn in zip(legs, spread):
+            a = math.radians(angle + turn)
+            lines.append(Line(node, [node[0] + length * math.cos(a), node[1] + length * math.sin(a), 0]))
+    return lines
+
+
 def split(lines, length=1.5):
     """Every line cut into segments of about `length`, so that the pattern has rows of even size along the walkway."""
     segments = []
@@ -67,9 +79,12 @@ WALK = 1.0  # the narrowest a walkway may be, before the bridge is scaled, in me
 
 
 def narrowest(form, plan):
-    """How near the free edges come to the spine graph in plan, away from the feet: half the narrowest walkway."""
+    """How near the free edges come to the spine graph in plan, away from the feet and the nodes: half the narrowest
+    walkway."""
     spans = [(np.array(line.start[:2]), np.array(line.end[:2])) for line in plan]
+    ends = [tuple(np.round(p[:2], 6)) for line in plan for p in (line.start, line.end)]
     feet = [np.array(form.vertex_coordinates(v)[:2]) for v in form.vertices_where(is_support=True)]
+    feet += [np.array(p) for p in set(ends) if ends.count(p) >= 3]  # and away from the nodes, where the edge turns
     near = []
     for edge in form.edges_where(_is_edge=True):
         if sum(1 for f in form.edge_faces(edge) if f is not None and form.face_attribute(f, "_is_loaded")) == 1:
@@ -583,6 +598,8 @@ def materialise(skeleton, form, lines):
         "balustrades": [block for walls, _ in edges for block in walls],
         "shoes": [shoe for _, shoes in edges for shoe in shoes],
         "ties": [Line([scale * x for x in line.start[:2]] + [0.0], [scale * x for x in line.end[:2]] + [0.0]) for line in lines],
+        "surface": mesh,
+        "spine": [Line([scale * x for x in line.start[:2]] + [0.0], [scale * x for x in line.end[:2]] + [0.0]) for line in lines],
     }
 
 
@@ -595,8 +612,8 @@ def show(bridges, spacing=22.0, columns=3, view=None):
     for k, (name, parts) in enumerate(bridges.items()):
         move = Translation.from_vector([spacing * (k % columns), -spacing * (k // columns), 0])
         group = viewer.scene.add_group(name=name)
-        for key, shade in (("deck", 70), ("balustrades", 45), ("shoes", 15)):
-            for block in parts[key]:
+        for key, shade in (("deck", 70), ("steps", 80), ("balustrades", 45), ("shoes", 15)):
+            for block in parts.get(key, []):
                 group.add(block.transformed(move), facecolor=Color.grey().lightened(shade), show_lines=False)
                 for edge in block.edges():
                     faces = block.edge_faces(edge)
@@ -632,13 +649,97 @@ ramps = {  # terraces up to 3.6 m over arms about 6 m long, the 30 to 35 degrees
 
 # 2. thrust networks with the feet at their heights, then the blocks of step 5
 results = {name: thrust_network(lines, zmax) for name, (lines, zmax) in ramps.items()}
+RISER = 0.17  # the height of a step, in metres: an ordinary stair of 17 cm risers
+
+
+def clip(polygon, level, above):
+    """The part of a polygon of (point, key, tag) triples whose key is above or below a level; the cut edge is tagged
+    None."""
+    out = []
+    for (p, k, tag), (q, m, _) in zip(polygon, polygon[1:] + polygon[:1]):
+        inside, onward = (k >= level) == above or abs(k - level) < 1e-9, (m >= level) == above or abs(m - level) < 1e-9
+        if inside:
+            out.append((p, k, tag))
+        if inside != onward:
+            t = (level - k) / (m - k)
+            out.append((p + t * (q - p), level, None if inside else tag))
+    return out if len(out) > 2 else []
+
+
+def stairs(mesh, spine):
+    """Ordinary steps on the deck, straight across the walkway: every point of the deck is given the height of the
+    deck along the spine where it lies (its key), the deck is cut into bands every RISER of that key, and every band
+    is a flat tread, a riser where it meets the band below and a side wall along the free edges of the deck."""
+    points = np.array(mesh.vertices_attributes("xyz"))
+    top = {v: points[i] + 0.5 * DEPTH * np.array(mesh.vertex_normal(v)) for i, v in enumerate(mesh.vertices())}
+    spans = [(np.array(line.start[:2]), np.array(line.end[:2])) for line in spine]
+
+    def place(p):  # the nearest line of the spine and how far along it
+        found = [
+            (np.linalg.norm(p[:2] - a - np.clip((p[:2] - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1) * (b - a)), i, np.clip((p[:2] - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1) * np.linalg.norm(b - a))
+            for i, (a, b) in enumerate(spans)
+        ]
+        return min(found)[1:]
+
+    where = {v: place(p) for v, p in top.items()}
+    profile = {}  # the height of the deck along every line of the spine, averaged across the walkway every 0.3 m
+    for v, (i, s) in where.items():
+        profile.setdefault(i, {}).setdefault(round(s / 0.3), []).append(top[v][2])
+    key = {}
+    for v, (i, s) in where.items():
+        stations = sorted(profile[i])
+        key[v] = float(np.interp(s, [0.3 * x for x in stations], [np.mean(profile[i][x]) for x in stations]))
+    lift = max(top[v][2] - key[v] for v in top)  # all treads raised evenly so that none dips below the deck
+    pieces = {}
+    for face in mesh.faces():
+        vertices = mesh.face_vertices(face)
+        for i in range(1, len(vertices) - 1):  # every face as a fan of triangles, its edges tagged as free or not
+            corners = [vertices[0], vertices[i], vertices[i + 1]]
+            triangle = []
+            for k, (u, v) in enumerate(zip(corners, corners[1:] + corners[:1])):
+                inner = (k == 0 and i > 1) or (k == 2 and i < len(vertices) - 2)
+                triangle.append((top[u], key[u], "free" if not inner and mesh.is_edge_on_boundary((u, v)) else "inner"))
+            keys = [k for _, k, _ in triangle]
+            for band in range(int(np.floor(min(keys) / RISER)), int(np.ceil(max(keys) / RISER)) + 1):
+                piece = clip(clip(triangle, (band - 1) * RISER, True), band * RISER, False)
+                if piece:
+                    pieces.setdefault(band, []).append(piece)
+    polygons = []
+    for band, parts in pieces.items():
+        low = (band - 1) * RISER
+        level = band * RISER + lift
+        for piece in parts:
+            flat = [[p[0], p[1], level] for p, _, _ in piece]
+            polygons.append(flat)
+            for (p, k, tag), (q, m, _), a, b in zip(piece, piece[1:] + piece[:1], flat, flat[1:] + flat[:1]):
+                riser = tag is None and abs(k - low) < 1e-6 and abs(m - low) < 1e-6
+                if (riser or tag == "free") and max(level - p[2], level - q[2]) > 1e-6:
+                    polygons.append([list(p), list(q), b, a])
+    index, faces = {}, []  # welded, so the edges between treads and risers are shared and outlined
+    for polygon in polygons:
+        face = []
+        for p in polygon:
+            k = tuple(np.round(p, 4))
+            index.setdefault(k, len(index))
+            if not face or face[-1] != index[k]:
+                face.append(index[k])
+        face = face[:-1] if len(face) > 1 and face[0] == face[-1] else face
+        if len(set(face)) > 2:
+            faces.append(face)
+    return [Mesh.from_vertices_and_faces([list(map(float, k)) for k in index], faces)]
+
+
 built = {name: materialise(skeleton, form, ramps[name][0]) for name, (skeleton, form, force, scale) in results.items()}
 for parts in built.values():
     parts["ties"] = []  # the terraces take the thrust of the lifted feet, so no ties on the ground
+    parts["steps"] = stairs(parts["surface"], parts["spine"])  # ordinary stairs on the deck, open at the sides: no balustrades
+    parts["balustrades"], parts["shoes"] = [], []
 for name, (skeleton, form, force, scale) in results.items():
     edges = list(form.edges_where(_is_edge=True))
     parts = built[name]
-    print(f"6. {name}: largest angle {max(form.edges_attribute('_a', keys=edges)):.2f} deg, {len(parts['deck'])} deck blocks, {len(parts['balustrades'])} balustrade blocks")
+    print(
+        f"6. {name}: largest angle {max(form.edges_attribute('_a', keys=edges)):.2f} deg, {len(parts['deck'])} deck blocks, {sum(steps.number_of_faces() for steps in parts['steps'])} faces of steps"
+    )
 
 # viewer: the six ramps on a grid, as the bridges of step 5
 if SHOW_RAMPS:

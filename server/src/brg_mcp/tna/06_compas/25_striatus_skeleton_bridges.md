@@ -25,7 +25,7 @@ The script repeats the form finding of the topologies example, so it is one file
 
 Source: `examples/striatus/05_skeleton_bridges.py` of https://github.com/petrasvestartas/template_tiling. Bhooshan et al., "The Striatus bridge: computational design and robotic fabrication of an unreinforced, 3D-concrete-printed, masonry arch bridge", Architecture, Structures and Construction 2, 2022, Fig. 10.
 
-Result: Y 9 deck and 21 balustrade blocks, X 12 and 28, star 18 and 42, H 16 and 36, ring 3 12 and 28, ring 4 20 and 45; the deck edges straight along the walkways and turning tightly at the nodes, every line cut straight across into even blocks of about 2 m², every joint a T or a Y, steel shoes at the feet; the six bridges in grey with their joints outlined, the tension ties in black.
+Result: Y 9 deck and 21 balustrade blocks, X 12 and 28, star 18 and 42, H 16 and 36, ring 3 12 and 28, ring 4 20 and 45, tree 17 and 38, comb 14 and 32, chain 22 and 48; every joint a T or a Y, steel shoes at the feet; the nine bridges in grey with their joints outlined, the tension ties in black.
 
 Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_skeleton 2.0.1`, `compas_viewer 2.0.2`.
 
@@ -56,6 +56,18 @@ def ring(corners, legs):
     return loop + [Line(p, [legs * p[0], legs * p[1], 0]) for p in corners]
 
 
+def tree():
+    """An uneven forked Y: a long trunk, a short arm that forks at once and a long arm that forks late and wide."""
+    lines = [Line(centre, polar(5.5, 100))]
+    for angle, arm, legs, spread in ((200, 2.2, (3.0, 4.0), (-30, 45)), (320, 4.0, (2.5, 3.5), (-50, 25))):
+        node = polar(arm, angle)
+        lines.append(Line(centre, node))
+        for length, turn in zip(legs, spread):
+            a = math.radians(angle + turn)
+            lines.append(Line(node, [node[0] + length * math.cos(a), node[1] + length * math.sin(a), 0]))
+    return lines
+
+
 def split(lines, length=1.5):
     """Every line cut into segments of about `length`, so that the pattern has rows of even size along the walkway."""
     segments = []
@@ -74,9 +86,12 @@ WALK = 1.0  # the narrowest a walkway may be, before the bridge is scaled, in me
 
 
 def narrowest(form, plan):
-    """How near the free edges come to the spine graph in plan, away from the feet: half the narrowest walkway."""
+    """How near the free edges come to the spine graph in plan, away from the feet and the nodes: half the narrowest
+    walkway."""
     spans = [(np.array(line.start[:2]), np.array(line.end[:2])) for line in plan]
+    ends = [tuple(np.round(p[:2], 6)) for line in plan for p in (line.start, line.end)]
     feet = [np.array(form.vertex_coordinates(v)[:2]) for v in form.vertices_where(is_support=True)]
+    feet += [np.array(p) for p in set(ends) if ends.count(p) >= 3]  # and away from the nodes, where the edge turns
     near = []
     for edge in form.edges_where(_is_edge=True):
         if sum(1 for f in form.edge_faces(edge) if f is not None and form.face_attribute(f, "_is_loaded")) == 1:
@@ -157,6 +172,17 @@ graphs = {
     "H": [Line([-3, 0, 0], [3, 0, 0])] + [Line([3 * s, 0, 0], [6 * s, 4 * t, 0]) for s in (-1, 1) for t in (-1, 1)],
     "ring 3": ring([polar(3.5, a) for a in (90, 210, 330)], 2.2),
     "ring 4": ring([[-3, -3, 0], [3, -3, 0], [3, 3, 0], [-3, 3, 0]], 2),
+    "tree": tree(),
+    "comb": [Line([-6, 1, 0], [-2.5, 0, 0]), Line([-2.5, 0, 0], [2, 0, 0]), Line([2, 0, 0], [5.5, 2.5, 0]), Line([-2.5, 0, 0], [-4, -4.5, 0]), Line([2, 0, 0], [3.5, -5.5, 0])],
+    "chain": [
+        Line([-5, 1, 0], [0, -0.5, 0]),
+        Line([0, -0.5, 0], [4.5, 1.5, 0]),
+        Line([-5, 1, 0], [-8, 4, 0]),
+        Line([-5, 1, 0], [-7, -3.5, 0]),
+        Line([0, -0.5, 0], [1, -5.5, 0]),
+        Line([4.5, 1.5, 0], [7.5, 4, 0]),
+        Line([4.5, 1.5, 0], [6.5, -2.5, 0]),
+    ],
 }
 
 
@@ -605,6 +631,8 @@ def materialise(skeleton, form, lines):
         "balustrades": [block for walls, _ in edges for block in walls],
         "shoes": [shoe for _, shoes in edges for shoe in shoes],
         "ties": [Line([scale * x for x in line.start[:2]] + [0.0], [scale * x for x in line.end[:2]] + [0.0]) for line in lines],
+        "surface": mesh,
+        "spine": [Line([scale * x for x in line.start[:2]] + [0.0], [scale * x for x in line.end[:2]] + [0.0]) for line in lines],
     }
 
 
@@ -617,8 +645,8 @@ def show(bridges, spacing=22.0, columns=3, view=None):
     for k, (name, parts) in enumerate(bridges.items()):
         move = Translation.from_vector([spacing * (k % columns), -spacing * (k // columns), 0])
         group = viewer.scene.add_group(name=name)
-        for key, shade in (("deck", 70), ("balustrades", 45), ("shoes", 15)):
-            for block in parts[key]:
+        for key, shade in (("deck", 70), ("steps", 80), ("balustrades", 45), ("shoes", 15)):
+            for block in parts.get(key, []):
                 group.add(block.transformed(move), facecolor=Color.grey().lightened(shade), show_lines=False)
                 for edge in block.edges():
                     faces = block.edge_faces(edge)
@@ -638,6 +666,6 @@ bridges = {name: materialise(skeleton, form, graphs[name]) for name, (skeleton, 
 for name, parts in bridges.items():
     print(f"5. {name}: {len(parts['deck'])} deck blocks, {len(parts['balustrades'])} balustrade blocks")
 
-# viewer: the six bridges on the grid of step 4
+# viewer: the nine bridges on the grid of step 4
 show(bridges)
 ```
