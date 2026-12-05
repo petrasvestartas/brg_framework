@@ -2,23 +2,22 @@ Skeleton ramps, tna_striatus_skeleton_ramps.py: ramps into a building of three f
 
 In vertical equilibrium the supports of the thrust network need not lie on one level. Here every leaf of the graph
 carries its height as its z: TNA keeps those supports where they are and finds the compression-only network between
-them for a given crown height. Here the ramps climb into a building of three floors at 3.5, 7 and 10.5 m: one foot
-on the ground in front, every other foot on the face of the building at a floor, the crown just above the top floor.
-The walkways are 3.5 m wide, and the deck is one smooth surface between the feet, the lower the foot the longer its
-arm, cut into the blocks of step 5 with straight joints. Every floor is a flat slab, flush with the deck where the
-ramp lands, and takes its thrust; the balustrades stop at the feet, with no steel shoes.
+them for a given crown height. Here a stair climbs between two buildings facing each other across a 14 m gap, one
+floor (3.5 m) per flight: a flight starts on a floor of one building, meets a landing in the middle of the gap, the
+middle station, and goes on to the next floor of the other building; the next flight turns half round and jumps back.
+Every floor of both buildings is a flat slab. The free edges are softer than on the bridges, so the thrust spreads
+across the walkway and its cross-section stays level, as on a ramp (within about 0.4 m across 2.8 m); only the deck
+blocks are shown, no balustrades yet.
 
-- Y: a trunk from the ground forking to the second and the top floor.
-- X: four arms around one branch, to the ground and to each floor.
-- H: two branches, one foot on the ground and one on each floor.
-- branching stair: a trunk from the ground with a Y at every floor, an arm out to it, up to the top floor.
-- branching tree: the trunk splits in two, each branch forking to a lower floor and to the top floor.
+- Y: one way up, two ways out.
+- lambda: two ways up, one way out.
+- X: two ways up, two ways out.
 
 The script carries the functions of the topologies and bridges examples, so it is one file.
 
 Source: `examples/striatus/06_skeleton_ramps.py` of https://github.com/petrasvestartas/template_tiling. Form finding and stereotomy after Bhooshan et al., "The Striatus bridge", Architecture, Structures and Construction 2, 2022, Figs. 9 and 10.
 
-Result: Y 23 deck and 45 balustrade blocks, X 28 and 53, H 23 and 46, branching stair 22 and 46, branching tree 30 and 59; one foot on the ground, the others on floors at 3.5, 7 and 10.5 m, each floor a flat slab; the five in grey with their joints outlined.
+Result: Y 8 deck blocks a flight, lambda 8, X 12, three flights each, zigzagging between floors on both sides of a 14 m gap; walkways level within about 0.4 m across; the three in grey with their joints outlined, the floors as slabs.
 
 Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_skeleton 2.0.1`, `compas_viewer 2.0.2`.
 
@@ -81,6 +80,7 @@ def split(lines, length=1.5):
 WIDTH = 1.3  # half the width of the walkway, in metres, before the bridge is scaled: wide, as on Striatus
 PULL = 25.0  # how much harder the faces pull at a node of three or more lines than along a walkway
 STIFF = 80.0  # the force density of the free edges, against 1 inside
+DENSITY = 2  # subdivisions of the skeleton's quads: the resolution of the form diagram
 
 
 WALK = 1.6  # the narrowest a walkway may be, before the bridge is scaled, in metres
@@ -132,7 +132,7 @@ def thrust_network(lines, zmax=2.2):
     skeleton = Skeleton(split(plan))
     skeleton.node_width = WIDTH
     skeleton.leaf_angle = 0
-    skeleton.density = 2
+    skeleton.density = DENSITY
     ends = [p for line in lines for p in (line.start, line.end)]
     feet = [np.array(p) for p in ends if sum(np.allclose(p[:2], q[:2]) for q in ends) == 1]  # the leaves of the graph
     form = FormDiagram.from_mesh(skeleton.pattern)
@@ -159,6 +159,8 @@ def thrust_network(lines, zmax=2.2):
         try:
             for _ in range(40):
                 horizontal_nodal(form, force, alpha=95, kmax=200)
+                if max(form.edges_attribute("_a", keys=list(form.edges_where(_is_edge=True)))) < 1.0:
+                    break  # parallel enough
         except IndexError:  # a pull that folds the form diagram has no force diagram: soften it
             continue
         if max(form.edges_attribute("_a", keys=list(form.edges_where(_is_edge=True)))) < 5 and narrowest(form, plan) > walk:
@@ -642,65 +644,49 @@ def show(bridges, spacing=22.0, columns=3, view=None):
     viewer.show()
 
 
-def floors(lines, scale, depth=7.0, margin=4.0, thickness=0.3):
-    """The floors of the building the ramp climbs into: one flat slab per floor, from the face of the building at
-    y = FACE back by `depth`, as wide as the feet on all floors and `margin` more on either side, its top flush with the
-    deck, in the coordinates of the bridge scaled by `scale`."""
-    feet = [np.array(line.end) for line in lines if line.end[2] > 0]
-    left, right = min(foot[0] for foot in feet) - margin, max(foot[0] for foot in feet) + margin
+def floors(span, levels, depth=4.0, thickness=0.3):
+    """The floors on both sides of the gap: one flat slab per level and side, from the face at y = -GAP / 2 or
+    y = GAP / 2 back by `depth`, along the face from span[0] to span[1], its top flush with the deck."""
     slabs = []
-    for height in sorted({foot[2] for foot in feet}):
-        top = scale * height + 0.5 * DEPTH
-        frame = Frame([scale * (left + right) / 2, scale * FACE + depth / 2, top - thickness / 2], [1, 0, 0], [0, 1, 0])
-        slabs.append(Mesh.from_shape(Box(scale * (right - left), depth, thickness, frame=frame)))
+    for height in levels:
+        top = height + 0.5 * DEPTH
+        for side in (-1, 1):
+            frame = Frame([(span[0] + span[1]) / 2, side * (GAP / 2 + depth / 2), top - thickness / 2], [1, 0, 0], [0, 1, 0])
+            slabs.append(Mesh.from_shape(Box(span[1] - span[0], depth, thickness, frame=frame)))
     return slabs
 
 
-# 1. the ramp graphs: (lines with the height of every foot as the z of its leaf, height of the crown), in metres
-FLOORS = (3.5, 7.0, 10.5)  # three floors above the ground
-FACE = 6.0  # the face of the building, at y = 6 m: every foot on a floor lands on it
-WIDTH = 1.75  # a walkway 3.5 m wide for these longer ramps
-LEG = 3.6  # and so wider feet before the ramp is scaled down
-ramps = {  # one foot on the ground in front of the building, the others on its floors, the crown just above the top floor
-    "Y": ([Line([0, -12, 0], [0, -2, 0]), Line([0, -2, 0], [-5, FACE, FLOORS[1]]), Line([0, -2, 0], [6, FACE, FLOORS[2]])], 11.3),
-    "X": ([Line([0, -1, 0], p) for p in ([-4, -13, 0], [-10, FACE, FLOORS[0]], [-1, FACE, FLOORS[1]], [8, FACE, FLOORS[2]])], 11.3),
-    "H": (
-        [Line([-5, -1, 0], [5, -1, 0]), Line([-5, -1, 0], [-11, -12, 0]), Line([-5, -1, 0], [-11, FACE, FLOORS[0]]), Line([5, -1, 0], [1, FACE, FLOORS[1]]), Line([5, -1, 0], [11, FACE, FLOORS[2]])],
-        11.3,
-    ),
-    "branching stair": (
-        [Line([-13, -10, 0], [-6, -2, 0]), Line([-6, -2, 0], [2, -1, 0]), Line([-6, -2, 0], [-10, FACE, FLOORS[0]]), Line([2, -1, 0], [-1, FACE, FLOORS[1]]), Line([2, -1, 0], [9, FACE, FLOORS[2]])],
-        11.3,
-    ),
-    "branching tree": (
-        [
-            Line([-2, -13, 0], [-2, -5, 0]),
-            Line([-2, -5, 0], [-8, -1, 0]),
-            Line([-2, -5, 0], [4, -1, 0]),
-            Line([-8, -1, 0], [-12, FACE, FLOORS[0]]),
-            Line([-8, -1, 0], [-5, FACE, FLOORS[2]]),
-            Line([4, -1, 0], [1, FACE, FLOORS[1]]),
-            Line([4, -1, 0], [9, FACE, FLOORS[2]]),
-        ],
-        11.3,
-    ),
+# 1. one flight between two floors across the gap between two buildings: (lines with the height of every foot as the z
+# of its leaf), in metres. The lower feet land on a floor on one side (y = -GAP / 2), the higher on the next floor on
+# the other side (y = GAP / 2); the node in the middle of the gap is the landing half way, the middle station, and the
+# crown is just above the upper floor
+HOP = 3.5  # the height of a floor
+FLOORS = 3  # flights, one floor each
+GAP = 14.0  # between the faces of the two buildings
+PITCH = 16.0  # each flight further along the gap than the last
+WIDTH = 1.4  # walkways 2.8 m wide
+DENSITY = 1  # a coarse form diagram: a few seconds a flight
+STIFF = 5.0  # softer free edges than on the bridges: the thrust spreads across the walkway, which stays level like a ramp
+a, b = -GAP / 2, GAP / 2
+flights = {
+    "Y": [Line([0, 0, 0], [-3, a, 0]), Line([0, 0, 0], [-6, b, HOP]), Line([0, 0, 0], [5, b, HOP])],  # one way up, two ways out
+    "lambda": [Line([0, 0, 0], [-6, a, 0]), Line([0, 0, 0], [5, a, 0]), Line([0, 0, 0], [2, b, HOP])],  # two ways up, one way out
+    "X": [Line([0, 0, 0], [-6, a, 0]), Line([0, 0, 0], [4, a, 0]), Line([0, 0, 0], [-4, b, HOP]), Line([0, 0, 0], [6, b, HOP])],  # two up, two out
 }
 
-# 2. thrust networks with the feet at their heights, then the blocks of step 5
-results = {name: thrust_network(lines, zmax) for name, (lines, zmax) in ramps.items()}
-built = {name: materialise(skeleton, form, ramps[name][0]) for name, (skeleton, form, force, scale) in results.items()}
-for parts in built.values():
-    parts["ties"] = []  # the terraces take the thrust of the lifted feet, so no ties on the ground
-    parts["shoes"] = []  # and the balustrades stop at the feet, no steel shoes
-for name, parts in built.items():
-    lines = ramps[name][0]
-    scale = np.linalg.norm(np.subtract(parts["spine"][0].end[:2], parts["spine"][0].start[:2])) / np.linalg.norm(np.subtract(lines[0].end[:2], lines[0].start[:2]))
-    parts["floors"] = floors(lines, scale)
+# 2. one thrust network per flight, then its deck blocks (no balustrades on the stairs for now). The flight is repeated
+# from floor to floor: one floor higher, PITCH further along and turned half round each time, so that the stair jumps
+# from one side of the gap to the other
+results = {name: thrust_network(lines, HOP + 0.8) for name, lines in flights.items()}
+climb = [Translation.from_vector([PITCH * k, 0, HOP * k]) * Rotation.from_axis_and_angle([0, 0, 1], math.pi * k) for k in range(FLOORS)]
+built = {}
 for name, (skeleton, form, force, scale) in results.items():
+    parts = materialise(skeleton, form, flights[name])
+    built[name] = {"deck": [block.transformed(move) for move in climb for block in parts["deck"]], "ties": []}
+    built[name]["floors"] = floors((-10.0, PITCH * (FLOORS - 1) + 10.0), [HOP * k for k in range(FLOORS + 1)])
     edges = list(form.edges_where(_is_edge=True))
-    parts = built[name]
-    print(f"6. {name}: largest angle {max(form.edges_attribute('_a', keys=edges)):.2f} deg, {len(parts['deck'])} deck blocks, {len(parts['balustrades'])} balustrade blocks")
+    print(f"6. {name}: largest angle {max(form.edges_attribute('_a', keys=edges)):.2f} deg, {len(parts['deck'])} deck blocks a flight, {FLOORS} flights")
 
-# viewer: the five ramps on a grid, each with its floors, as the bridges of step 5
-show(built, spacing=40.0)
+# viewer: the three stairs side by side, each between its floors, as the bridges of step 5
+show(built, spacing=40.0, columns=1, view=([PITCH, -40, 5], [PITCH - 62, -51, 26]))  # along the gap: the three side by side
 ```
