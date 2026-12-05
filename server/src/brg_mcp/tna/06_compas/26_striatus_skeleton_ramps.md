@@ -2,22 +2,23 @@ Skeleton ramps, tna_striatus_skeleton_ramps.py: smooth ramps from the skeleton p
 
 In vertical equilibrium the supports of the thrust network need not lie on one level. Here every leaf of the graph
 carries its height as its z: TNA keeps those supports where they are and finds the compression-only network between
-them for a given crown height. The deck becomes a smooth ramp from one level to another, cut into the blocks of step 5,
-a key block at every branch and blocks of about 1.25 m everywhere else; a lifted foot simply rests on its terrace, which
-takes its thrust.
+them for a given crown height. The deck becomes a smooth ramp from one level to another at the pitch of an ordinary
+stair, 30 to 35 degrees over arms about 6 m long, cut into the blocks of step 5: three blocks meeting at every branch,
+rings of voussoirs around them and walkways one block wide; every balustrade ends in a steel shoe on its level, and the
+terraces take the thrust of the lifted feet.
 
-- curved ramp: a ramp turning through a quarter circle, from the ground to a terrace 2.4 m up.
-- Y ramp: two arms on the ground, one arm to a terrace 2.4 m up.
-- X spiral: four arms at 0, 0.8, 1.6 and 2.4 m.
-- H split level: two feet on the ground, two on a terrace 2 m up.
-- ring 3 terraces: three legs at 0, 1.2 and 2.4 m around an opening.
-- star spiral: six arms climbing by 0.5 m, from 0 to 2.5 m.
+- stairwell: flights around an open well, two from the ground and two from the upper floor 3.6 m up.
+- Y ramp: two arms on the ground, one arm to a terrace 3.6 m up.
+- X spiral: four arms at 0, 1.2, 2.4 and 3.6 m.
+- H split level: two feet on the ground, two on a terrace 3 m up.
+- ring 3 terraces: three legs at 0, 1.8 and 3.6 m around an opening.
+- stairwell spiral: flights around an open well from four levels, 0, 1.2, 2.4 and 3.6 m.
 
 The script carries the functions of the topologies and bridges examples, so it is one file.
 
 Source: `examples/striatus/06_skeleton_ramps.py` of https://github.com/petrasvestartas/template_tiling. Form finding and stereotomy after Bhooshan et al., "The Striatus bridge", Architecture, Structures and Construction 2, 2022, Figs. 9 and 10.
 
-Result: Result: curved ramp 13 deck and 15 balustrade blocks, Y ramp 35 and 29, X spiral 49 and 33, H split level 54 and 38, ring 3 terraces 37 and 46, star spiral 68 and 35, with steel shoes at the feet; the six ramps in grey with their joints outlined.
+Result: Result: stairwell 42 deck and 55 balustrade blocks, Y ramp 20 and 25, X spiral 30 and 28, H split level 33 and 32, ring 3 terraces 19 and 34, stairwell spiral 40 and 54, terraces up to 3.6 m before scaling; the six ramps in grey with their joints outlined.
 
 Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_skeleton 2.0.1`, `compas_viewer 2.0.2`.
 
@@ -96,18 +97,19 @@ def thrust_network(lines, zmax=2.2):
 
 DEPTH = 0.16
 SECTION = np.array([[0.0, -0.08], [0.35, -0.08], [0.0, 1.0], [-0.14, 1.0], [-0.1, 0.5], [0.0, 0.08]])  # out of the deck, up, in metres: wide at the foot, leaning in
-KEY, SIZE = 1.6, 1.25  # the size of the key block at a branch and of the other blocks, in metres
+LEG = 1.5  # the widest a foot may be, in metres; a wider bridge is scaled down
+CORE, SIZE = 0.9, 1.25  # the radius of the three blocks that meet at a branch, and the size of the other blocks, in metres
 
 
 def surface(skeleton, form, lines):
     """The thrust network as a mesh cut along the joints of the deck blocks, and the block of every face.
 
-    The joints are drawn in the plan of the thrust network, where the blocks have their size. At every branch the key
-    block is a disc of KEY m around the node, ringed by voussoirs of about SIZE m: rings SIZE m wide, cut by rays into
-    pieces about SIZE m long, staggered from ring to ring. Along the walkways each half, on one side of the spine, is
-    cut straight across into pieces of about SIZE m, the two halves staggered by half a piece. The faces of the
-    network are split exactly on these lines and circles, so the joints are smooth, and blocks too small to stand on
-    their own join their neighbour."""
+    The network is scaled down evenly until its widest foot is LEG m across. The joints are drawn in its plan, where
+    the blocks have their size. At every branch three blocks meet at the node, in a disc of radius CORE, ringed by
+    voussoirs of about SIZE m: rings SIZE m wide, cut by rays into pieces about SIZE m long, each ring turned away from
+    the rays inside it and from the arms so that joints meet in T's. The walkways are one block wide, cut straight
+    across into pieces of about SIZE m. The faces of the network are split exactly on these lines and circles, so the
+    joints are smooth, and blocks too small to stand on their own join their neighbour."""
     coarse, pattern = skeleton.mesh, skeleton.pattern
     lines = [Line([*line.start[:2], 0], [*line.end[:2], 0]) for line in lines]  # the graph in plan
     # 1. every face of the pattern: its coarse face and its centre in the (u, v) square of that face
@@ -144,10 +146,25 @@ def surface(skeleton, form, lines):
         vertices = set(form.face_vertices(face))
         origin[face] = next(f for f in pattern.vertex_faces(next(iter(vertices))) if vertices <= set(pattern.face_vertices(f)))
 
-    def xyz(v):
+    def network(v):
         if form.has_vertex(v):
             return form.vertex_coordinates(v)
         return pattern.vertex_coordinates(v)[:2] + [form.vertex_attribute(next(w for w in pattern.vertex_neighbors(v) if form.has_vertex(w)), "z")]
+
+    # the whole bridge is scaled down evenly until its widest foot is LEG m across, so that the walkways are one block wide
+    leaves = [np.array(p[:2]) for line in lines for p in (line.start, line.end) if sum(np.allclose(p[:2], q[:2]) for other in lines for q in (other.start, other.end)) == 1]
+    widths = []
+    for leaf in leaves:
+        foot = [
+            np.array(network(v)[:2])
+            for v in pattern.vertices()
+            if (not form.has_vertex(v) or form.vertex_attribute(v, "is_support")) and np.linalg.norm(np.array(pattern.vertex_coordinates(v)[:2]) - leaf) < 1.5
+        ]
+        widths += [max(np.linalg.norm(a - b) for a in foot for b in foot)] if foot else []
+    scale = min(1.0, LEG / max(widths)) if widths else 1.0
+
+    def xyz(v):
+        return [scale * x for x in network(v)]
 
     def plan(v):  # a vertex of the pattern in the plan of the thrust network
         return np.array(xyz(v)[:2])
@@ -190,46 +207,76 @@ def surface(skeleton, form, lines):
             member[k] = (c, sign)
         spines.append(np.array(points))
 
-    # 4. the branches: a key disc and rings of voussoirs out to the walkways
-    branches = []
+    # 4. the branches: three blocks meeting at the node, and rings of voussoirs out to the walkways; a node on a free
+    # edge, as on a ring around an opening, has two blocks meeting at it, their joint running in from the edge
+    edge = [plan(v) for v in form.vertices() if form.is_vertex_on_boundary(v) or not all(form.face_attribute(f, "_is_loaded") for f in form.vertex_faces(v))]
+    openings = [scale * np.array(form.face_centroid(f)[:2]) for f in form.faces() if not form.face_attribute(f, "_is_loaded")]
+    branches, cores = [], {}
     for p, count in degree.items():
         if count > 2:
             spine = next(v for v in coarse.vertices() if coarse.vertex_attribute(v, "node") == node_at(p))
             centre = plan(spine)
             reach = max(np.linalg.norm(plan(v) - centre) for f in coarse.vertex_faces(spine) for v in coarse.face_vertices(f))
-            rings = max(1, math.ceil((reach - KEY / 2) / SIZE - 0.25))
+            rings = max(1, math.ceil((reach - CORE) / SIZE - 0.25))
+            nearest = min(edge, key=lambda q: np.linalg.norm(q - centre))
+            if np.linalg.norm(nearest - centre) < 0.5 * CORE:  # the joint of the two blocks points away from the opening
+                hole = min(openings, key=lambda q: np.linalg.norm(q - centre))
+                cores[len(branches)] = (2, math.atan2(*(hole - centre)[::-1]))
+            else:
+                cores[len(branches)] = (3, None)
             branches.append((centre, p, rings))
-    cuts = []  # lines (point, normal) and circles (centre, radius), each with the box of the plan where it cuts
+    cuts = []  # lines (point, normal), each with the box of the plan where it cuts
 
     def box(*points, margin=0.05):
         points = np.array(points)
         return points.min(axis=0) - margin, points.max(axis=0) + margin
 
-    def sectors(r):
-        return max(3, math.ceil(2 * math.pi * (KEY / 2 + (r + 1) * SIZE) / SIZE))
+    def radius(r):  # the outer radius of ring r around a branch; ring 0 is the core, three blocks meeting at the node
+        return CORE + r * SIZE
 
-    turn = {}  # the rays of every ring turned to lie as far as possible from the rays of the ring inside it and from
-    # the arms, so that every joint meets another in a T and never four at a point
+    def sectors(r, i):
+        return cores[i][0] if r == 0 else max(3, math.ceil(2 * math.pi * radius(r) / SIZE))
+
+    turn, rays, outlines = {}, {}, {}  # the rays of every ring are turned to lie as far as possible from the rays of
+    # the ring inside it and from the arms, so that every joint meets another in a T and never four at a point
     for i, (centre, p, rings) in enumerate(branches):
         arms = [math.atan2(*(np.array(b[:2]) - p)[::-1]) for line in lines for a, b in ((line.start, line.end), (line.end, line.start)) if np.allclose(a[:2], p)]
-        for r in range(rings + 1):
-            radius = KEY / 2 + r * SIZE
-            cuts.append(("circle", centre, radius, box(centre - radius, centre + radius)))
         inside = []
-        for r in range(rings):
-            count = sectors(r)
+        for r in range(rings + 1):
+            count = sectors(r, i)
             avoid = inside + arms
 
             def gap(offset):
-                rays = offset + 2 * math.pi * np.arange(count) / count
-                return min(abs((ray - a + math.pi) % (2 * math.pi) - math.pi) for ray in rays for a in avoid) if avoid else 0.0
+                angles = offset + 2 * math.pi * np.arange(count) / count
+                return min(abs((ray - a + math.pi) % (2 * math.pi) - math.pi) for ray in angles for a in avoid) if avoid else 0.0
 
-            turn[i, r] = max((2 * math.pi * k / (36 * count) for k in range(36)), key=gap)
-            inside = [turn[i, r] + 2 * math.pi * s / count for s in range(count)]
+            turn[i, r] = cores[i][1] if r == 0 and cores[i][1] is not None else max((2 * math.pi * k / (36 * count) for k in range(36)), key=gap)
+            rays[i, r] = inside = [(turn[i, r] + 2 * math.pi * s / count) % (2 * math.pi) for s in range(count)]
             for angle in inside:
                 d = np.array([math.cos(angle), math.sin(angle)])
-                cuts.append(("line", centre, np.array([-d[1], d[0]]), box(centre + (KEY / 2 + r * SIZE) * d, centre + (KEY / 2 + (r + 1) * SIZE) * d)))
-    radii = {tuple(p): KEY / 2 + rings * SIZE for _, p, rings in branches}
+                cuts.append(("line", centre, np.array([-d[1], d[0]]), box(centre + (radius(r - 1) if r else 0.0) * d, centre + radius(r) * d)))
+        # the outline of every ring is a polygon through the ends of the rays on it, so every joint is straight
+        for r in range(rings + 1):
+            angles = sorted(set(rays[i, r]) | set(rays.get((i, r + 1), [])))
+            corners = [centre + radius(r) * np.array([math.cos(a), math.sin(a)]) for a in angles]
+            outlines[i, r] = (np.array(angles), corners)
+            for j, a in enumerate(corners):
+                b = corners[(j + 1) % len(corners)]
+                normal = np.array([b[1] - a[1], a[0] - b[0]]) / np.linalg.norm(b - a)  # outward, the corners turn anticlockwise
+                cuts.append(("line", a, normal, box(a, b)))
+
+    def outside(i, r, points):  # how far points lie outside the outline of ring r of branch i
+        angles, corners = outlines[i, r]
+        centre = branches[i][0]
+        theta = np.arctan2(points[:, 1] - centre[1], points[:, 0] - centre[0]) % (2 * math.pi)
+        g = []
+        for x, t in zip(points, theta):
+            j = (np.searchsorted(angles, t) - 1) % len(angles)
+            a, b = corners[j], corners[(j + 1) % len(corners)]
+            g.append((x - a) @ np.array([b[1] - a[1], a[0] - b[0]]) / np.linalg.norm(b - a))
+        return np.array(g)
+
+    radii = {tuple(p): radius(rings) for _, p, rings in branches}
 
     def along(c):  # the arc length of the spine of a chain at each of its points, and where its pieces begin and end
         points = spines[c]
@@ -244,18 +291,17 @@ def surface(skeleton, form, lines):
         t = (points[i + 1] - points[i]) / np.linalg.norm(points[i + 1] - points[i])
         return points[i] + (length - s[i]) * t, t
 
-    joints = {}  # the cuts across each half of a chain
+    joints = {}  # the cuts straight across the walkway of a chain, from free edge to free edge
     for c in range(len(chains)):
         s, lo, hi = along(c)
         count = max(1, round((hi - lo) / SIZE))
         piece = (hi - lo) / count
-        for side in (1, -1):
-            joints[c, side] = []
-            for i in range(1, count + (1 if side > 0 else 0)):
-                point, t = at(c, lo + piece * (i - (0.5 if side > 0 else 0)))
-                out = side * np.array([-t[1], t[0]])
-                joints[c, side].append((point, t))
-                cuts.append(("line", point, t, box(point - 0.3 * out, point + 3.0 * out)))
+        joints[c] = []
+        for i in range(1, count):
+            point, t = at(c, lo + piece * i)
+            out = np.array([-t[1], t[0]])
+            joints[c].append((point, t))
+            cuts.append(("line", point, t, box(point - 2.0 * out, point + 2.0 * out)))
 
     def block(polygon, k, side):  # the block of a piece of a face of line k on one side of it
         points = np.array(polygon)[:, :2]
@@ -265,35 +311,27 @@ def surface(skeleton, form, lines):
 
         near = []
         for i, (centre, p, rings) in enumerate(branches):
-            d = np.linalg.norm(points - centre, axis=1)
-            if not beyond(d - (KEY / 2 + rings * SIZE)):
-                near.append((d.mean(), i, d))
+            if not beyond(outside(i, rings, points)):
+                near.append((np.linalg.norm(points - centre, axis=1).mean(), i))
         if near:
-            _, i, d = min(near, key=lambda x: x[0])
-            if not beyond(d - KEY / 2):
-                return ("key", i)
-            centre = branches[i][0]
-            r = int(((d.min() + d.max()) / 2 - KEY / 2) // SIZE)
-            angles = np.arctan2(points[:, 1] - centre[1], points[:, 0] - centre[0])
+            _, i = min(near)
+            centre, _, rings = branches[i]
+            d = np.linalg.norm(points - centre, axis=1)
+            r = sum(1 for k in range(rings) if beyond(outside(i, k, points)))
+            off = points[d > 1e-6]  # the node itself has no angle
+            angles = np.arctan2(off[:, 1] - centre[1], off[:, 0] - centre[0])
             angles = angles[0] + (angles - angles[0] + math.pi) % (2 * math.pi) - math.pi
             angle = ((angles.min() + angles.max()) / 2) % (2 * math.pi)
-            return ("ring", i, r, math.floor((angle - turn[i, r]) % (2 * math.pi) / (2 * math.pi) * sectors(r)) % sectors(r))
+            return ("ring", i, r, math.floor((angle - turn[i, r]) % (2 * math.pi) / (2 * math.pi) * sectors(r, i)) % sectors(r, i))
         c, sign = member[k]
-        return ("walk", c, side * sign, sum(1 for point, t in joints[c, side * sign] if beyond((points - point) @ t)))
+        return ("walk", c, sum(1 for point, t in joints[c] if beyond((points - point) @ t)))
 
     # 5. the faces split on every cut, as triangles of the thrust network
-    def value(cut, p):
-        kind, a, b, _ = cut
-        return (p[:2] - a) @ b if kind == "line" else np.linalg.norm(p[:2] - a) - b
+    def value(cut, p):  # every cut is a line through a point with a normal
+        return (p[:2] - cut[1]) @ cut[2]
 
     def crossing(cut, p, q, gp, gq):
-        t = gp / (gp - gq)
-        if cut[0] == "circle":  # the root of the circle on the edge, closest to the linear guess
-            d, e = q[:2] - p[:2], p[:2] - cut[1]
-            a, b, c = d @ d, 2 * d @ e, e @ e - cut[2] ** 2
-            root = math.sqrt(max(b * b - 4 * a * c, 0.0))
-            t = min(((-b + root) / (2 * a), (-b - root) / (2 * a)), key=lambda x: abs(x - t))
-        return p + t * (q - p)
+        return p + gp / (gp - gq) * (q - p)
 
     def halve(polygon, cut):
         g = [value(cut, p) for p in polygon]
@@ -383,7 +421,7 @@ def surface(skeleton, form, lines):
             break
         into = max(shared, key=shared.get)
         owner = [into if o == small else o for o in owner]
-    return mesh, owner, supports
+    return mesh, owner, supports, scale
 
 
 def solid(faces, upper, lower):
@@ -472,16 +510,18 @@ def balustrade_blocks(mesh, chain, owner):
     for start, end in zip(cuts, cuts[1:]):
         rings = sections[start : end + 1]
         walls.append(loft(rings))
-    # as on Striatus, a wall that reaches a foot ends in a steel shoe: a wedge from its end section down to the
+    # as on Striatus, a wall that reaches a foot ends in a steel shoe that carries the curve of the arch on to the
+    # ground: every point of the end section runs on along the tangent of the wall's edge at the foot, down to the
     # ground in front of the foot
     shoes = []
     if not closed:
         for end, ring in ((0, sections[0]), (-1, sections[-1])):
-            ahead = points[chain[end]] - points[chain[1 if end == 0 else -2]]
-            ahead[2] = 0
-            ahead /= np.linalg.norm(ahead)
+            last = np.searchsorted(s, 0.6) if end == 0 else np.searchsorted(s, s[-1] - 0.6)
+            tangent = points[chain[end]] - points[chain[min(max(last, 1), n - 2)]]
+            tangent /= np.linalg.norm(tangent)
+            tangent[2] = min(tangent[2], -0.35)  # a flat end still meets the ground within a few metres
             ground = points[chain[end]][2] - 0.5 * DEPTH
-            flat = [np.array([*(p[:2] + (p[2] - ground) * ahead[:2]), ground]) for p in ring]
+            flat = [p + (p[2] - ground) / -tangent[2] * tangent for p in ring]
             shoes.append(loft([ring, flat] if end == -1 else [flat, ring]))
     return walls, shoes
 
@@ -500,13 +540,13 @@ def loft(rings):
 def materialise(skeleton, form, lines):
     """Deck and balustrade blocks of one thrust network, the steel shoes of its balustrades, and its tension ties as
     lines on the ground."""
-    mesh, owner, supports = surface(skeleton, form, lines)
+    mesh, owner, supports, scale = surface(skeleton, form, lines)
     edges = [balustrade_blocks(mesh, chain, owner) for chain in free_edges(mesh, supports)]
     return {
         "deck": deck_blocks(mesh, owner),
         "balustrades": [block for walls, _ in edges for block in walls],
         "shoes": [shoe for _, shoes in edges for shoe in shoes],
-        "ties": [Line([*line.start[:2], 0.0], [*line.end[:2], 0.0]) for line in lines],
+        "ties": [Line([scale * x for x in line.start[:2]] + [0.0], [scale * x for x in line.end[:2]] + [0.0]) for line in lines],
     }
 
 
@@ -544,15 +584,14 @@ def leg(angle, length, height, start=(0, 0)):
 
 # 1. the ramp graphs: (lines with the height of every foot as the z of its leaf, height of the crown), in metres
 corners = [polar(3.5, a) for a in (90, 210, 330)]
-arc = [polar(6, a) for a in range(-90, 1, 30)]  # a turning flight in plan, its upper end on the terrace
-arc[-1][2] = 2.4
-ramps = {
-    "curved ramp": ([Line(a, b) for a, b in zip(arc[:-1], arc[1:])], 2.8),
-    "Y ramp": ([leg(90, 6, 2.4), leg(210, 6, 0), leg(330, 6, 0)], 3.0),
-    "X spiral": ([leg(45 + 90 * k, 6, 0.8 * k) for k in range(4)], 3.1),
-    "H split level": ([Line([-3, 0, 0], [3, 0, 0])] + [Line([3 * s, 0, 0], [6 * s, 4 * t, 1.0 * (1 + s)]) for s in (-1, 1) for t in (-1, 1)], 2.8),
-    "ring 3 terraces": (ring(corners, 2.2)[:3] + [Line(p, [2.2 * p[0], 2.2 * p[1], 1.2 * k]) for k, p in enumerate(corners)], 3.1),
-    "star spiral": ([leg(60 * k, 6, 0.5 * k) for k in range(6)], 3.2),
+square = [[-3, -3, 0], [3, -3, 0], [3, 3, 0], [-3, 3, 0]]  # a stairwell: flights around an open well
+ramps = {  # terraces up to 3.6 m over arms about 6 m long, the 30 to 35 degrees of an ordinary stair
+    "stairwell": (ring(square, 2)[:4] + [Line(p, [2 * p[0], 2 * p[1], h]) for p, h in zip(square, (0, 0, 3.6, 3.6))], 4.2),
+    "Y ramp": ([leg(90, 6, 3.6), leg(210, 6, 0), leg(330, 6, 0)], 4.2),
+    "X spiral": ([leg(45 + 90 * k, 6, 1.2 * k) for k in range(4)], 4.2),
+    "H split level": ([Line([-3, 0, 0], [3, 0, 0])] + [Line([3 * s, 0, 0], [6 * s, 4 * t, 1.5 * (1 + s)]) for s in (-1, 1) for t in (-1, 1)], 3.6),
+    "ring 3 terraces": (ring(corners, 2.2)[:3] + [Line(p, [2.2 * p[0], 2.2 * p[1], 1.8 * k]) for k, p in enumerate(corners)], 4.2),
+    "stairwell spiral": (ring(square, 2)[:4] + [Line(p, [2 * p[0], 2 * p[1], 1.2 * k]) for k, p in enumerate(square)], 4.2),
 }
 
 # 2. thrust networks with the feet at their heights, then the blocks of step 5
