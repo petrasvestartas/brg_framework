@@ -7,16 +7,19 @@ Each topology of step 4 becomes a bridge in the way Striatus was materialised (B
    every face its line and row. The first two rows of every line at a branch form the node block, a polygon with
    straight sides; the rows between nodes and feet are split evenly into blocks of about four rows (1.5 m). Every block
    is thickened by 0.16 m along the normals of the thrust network. The feet are straight edges on the ground.
-2. Balustrades: a plumb wall on every free edge, from foot to foot or around an opening, its section wide at the bottom
-   and thin at the top, one side out of the deck for the whole edge. The
-   walls are cut halfway between the deck joints along the edge, so the joints are staggered, and every block is
-   lofted through its sections, its two end sections being its planar joints.
+2. Balustrades: a wall on every free edge, from foot to foot or around an opening, standing on the edge of the deck,
+   wide at the foot and leaning in at the top, as the balustrade arches of Striatus, which lean towards each other and
+   are held by the deck (Fig. 5). They are cut halfway between the deck joints along the edge, so the joints are
+   staggered (Fig. 10c, the stride offset by two), and every block is lofted through its sections, its two end
+   sections being its planar joints.
+3. Footings and ties: a plinth under every foot, and tension ties on the ground along the lines of the graph from
+   foot to foot, which take the outward thrust of the feet as on Striatus (Fig. 5e).
 
 The script repeats the form finding of the topologies example, so it is one file.
 
 Source: `examples/striatus/05_skeleton_bridges.py` of https://github.com/petrasvestartas/template_tiling. Bhooshan et al., "The Striatus bridge: computational design and robotic fabrication of an unreinforced, 3D-concrete-printed, masonry arch bridge", Architecture, Structures and Construction 2, 2022, Fig. 10.
 
-Result: Y 13 deck and 24 balustrade blocks, X 17 and 32, star 25 and 48, H 13 and 32, ring 3 18 and 42, ring 4 24 and 56; the six bridges in grey with their joints outlined.
+Result: Y 13 deck and 24 balustrade blocks, X 17 and 32, star 25 and 48, H 13 and 32, ring 3 18 and 42, ring 4 24 and 56, a footing under every foot; the six bridges in grey with their joints outlined, the tension ties in black.
 
 Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_skeleton 2.0.1`, `compas_viewer 2.0.2`.
 
@@ -47,18 +50,6 @@ def ring(corners, legs):
     return loop + [Line(p, [legs * p[0], legs * p[1], 0]) for p in corners]
 
 
-# 1. the spine graphs, in metres
-centre = [0, 0, 0]
-graphs = {
-    "Y": [Line(centre, polar(6, a)) for a in (90, 210, 330)],
-    "X": [Line(centre, polar(6, a)) for a in (45, 135, 225, 315)],
-    "star": [Line(centre, polar(6, a)) for a in range(0, 360, 60)],
-    "H": [Line([-3, 0, 0], [3, 0, 0])] + [Line([3 * s, 0, 0], [6 * s, 4 * t, 0]) for s in (-1, 1) for t in (-1, 1)],
-    "ring 3": ring([polar(3.5, a) for a in (90, 210, 330)], 2.2),
-    "ring 4": ring([[-3, -3, 0], [3, -3, 0], [3, 3, 0], [-3, 3, 0]], 2),
-}
-
-
 def split(lines, length=1.5):
     """Every line cut into segments of about `length`, so that the pattern has rows of even size along the walkway."""
     segments = []
@@ -69,21 +60,24 @@ def split(lines, length=1.5):
     return segments
 
 
-def thrust_network(lines):
-    """compas_skeleton pattern of the graph, then TNA as in step 3. Returns the skeleton, form, force and scale."""
-    skeleton = Skeleton(split(lines))
+def thrust_network(lines, zmax=2.2):
+    """compas_skeleton pattern of the graph, then TNA as in step 3. Returns the skeleton, form, force and scale. The
+    height of every foot is the z of its leaf of the graph (0 on the ground), and `zmax` the height of the crown."""
+    plan = [Line([*line.start[:2], 0], [*line.end[:2], 0]) for line in lines]
+    skeleton = Skeleton(split(plan))
     skeleton.node_width = 0.9
     skeleton.leaf_angle = 0
     skeleton.density = 2
     ends = [p for line in lines for p in (line.start, line.end)]
-    feet = [np.array(p[:2]) for p in ends if sum(np.allclose(p, q) for q in ends) == 1]  # the leaves of the graph
+    feet = [np.array(p) for p in ends if sum(np.allclose(p[:2], q[:2]) for q in ends) == 1]  # the leaves of the graph
     form = FormDiagram.from_mesh(skeleton.pattern)
     for vertex in form.vertices():
         form.vertex_attribute(vertex, "t", 0.16)
     for vertex in form.vertices_on_boundary():
         xy = np.array(form.vertex_coordinates(vertex)[:2])
-        if min(np.linalg.norm(foot - xy) for foot in feet) < 1.05:
-            form.vertex_attribute(vertex, "is_support", True)
+        distance, foot = min((np.linalg.norm(foot[:2] - xy), k) for k, foot in enumerate(feet))
+        if distance < 1.05:
+            form.vertex_attributes(vertex, ["is_support", "z"], [True, feet[foot][2]])
     form.update_boundaries()
     # free edges as stiff cables (20 times the force density inside), so they relax to smooth, shallow arcs and the
     # quads stay even
@@ -98,18 +92,27 @@ def thrust_network(lines):
         form.edge_attribute(edge, "lmin", 0.3 * form.edge_length(edge))
     for _ in range(40):
         horizontal_nodal(form, force, alpha=95, kmax=200)
-    form, scale = vertical_from_zmax(form, 2.2, density=15.0, kmax=300)
+    form, scale = vertical_from_zmax(form, zmax, density=15.0, kmax=300)
     return skeleton, form, force, scale
 
 
+# 1. the spine graphs, in metres
+centre = [0, 0, 0]
+graphs = {
+    "Y": [Line(centre, polar(6, a)) for a in (90, 210, 330)],
+    "X": [Line(centre, polar(6, a)) for a in (45, 135, 225, 315)],
+    "star": [Line(centre, polar(6, a)) for a in range(0, 360, 60)],
+    "H": [Line([-3, 0, 0], [3, 0, 0])] + [Line([3 * s, 0, 0], [6 * s, 4 * t, 0]) for s in (-1, 1) for t in (-1, 1)],
+    "ring 3": ring([polar(3.5, a) for a in (90, 210, 330)], 2.2),
+    "ring 4": ring([[-3, -3, 0], [3, -3, 0], [3, 3, 0], [-3, 3, 0]], 2),
+}
+
+
 results = {name: thrust_network(lines) for name, lines in graphs.items()}
-for name, (skeleton, form, force, scale) in results.items():
-    edges = list(form.edges_where(_is_edge=True))
-    print(f"4. {name}: {len(graphs[name])} lines, {skeleton.pattern.number_of_faces()} quads, {len(list(form.vertices_where(is_support=True)))} supports, largest angle {max(form.edges_attribute('_a', keys=edges)):.2f} deg, force scale {scale:.2f}")
 
 
 DEPTH = 0.16
-SECTION = np.array([[0.0, -0.08], [0.4, -0.08], [0.12, 1.05], [0.0, 1.05]])  # out of the deck, up, in metres: the inner face plumb over the free edge
+SECTION = np.array([[0.0, -0.08], [0.35, -0.08], [0.0, 1.0], [-0.14, 1.0], [-0.1, 0.5], [0.0, 0.08]])  # out of the deck, up, in metres: wide at the foot, leaning in
 ROWS = 4  # rows of faces per deck block, about 1.5 m
 NODE_ROWS = 2  # rows of faces of every line at a branch in the block of the branch
 
@@ -123,6 +126,7 @@ def surface(skeleton, form, lines):
     the block of that branch, a polygon with straight sides, like the pentagons of Striatus; the rows in between are
     split evenly into blocks of about ROWS rows, each one straight across the walkway."""
     coarse, pattern = skeleton.mesh, skeleton.pattern
+    lines = [Line([*line.start[:2], 0], [*line.end[:2], 0]) for line in lines]  # the graph in plan
     # 1. every face of the pattern: its coarse face and its centre in the (u, v) square of that face
     cells = [(f, [(0, 0), (1, 0), (1, 1), (0, 1)]) for f in coarse.faces()]
     for _ in range(skeleton.density):  # the order in which mesh.subdivided adds the faces
@@ -159,7 +163,7 @@ def surface(skeleton, form, lines):
         return ("line", k, (r - lo) * count // (hi - lo))
 
     # 3. the mesh of the loaded faces of the form diagram, with the corners of the feet that the form diagram leaves
-    # out put back on the ground, so that every foot is a straight edge
+    # out put back at the height of their foot, so that every foot is a straight edge
     loaded = [face for face in form.faces() if form.face_attribute(face, "_is_loaded")]
     origin = {}
     for face in loaded:
@@ -167,28 +171,99 @@ def surface(skeleton, form, lines):
         origin[face] = next(f for f in pattern.vertex_faces(next(iter(vertices))) if vertices <= set(pattern.face_vertices(f)))
     keys = sorted({v for face in loaded for v in pattern.face_vertices(origin[face])})
     index = {vertex: i for i, vertex in enumerate(keys)}
-    xyz = [form.vertex_coordinates(v) if form.has_vertex(v) else pattern.vertex_coordinates(v)[:2] + [0.0] for v in keys]
+    xyz = [
+        form.vertex_coordinates(v) if form.has_vertex(v) else pattern.vertex_coordinates(v)[:2] + [form.vertex_attribute(next(w for w in pattern.vertex_neighbors(v) if form.has_vertex(w)), "z")]
+        for v in keys
+    ]
     mesh = Mesh.from_vertices_and_faces(xyz, [[index[v] for v in pattern.face_vertices(origin[f])] for f in loaded])
     supports = {index[v] for v in keys if not form.has_vertex(v) or form.vertex_attribute(v, "is_support")}
-    return mesh, [block(origin[face]) for face in loaded], supports
+    rows = [place(origin[face])[:2] for face in loaded]
+    return mesh, [block(origin[face]) for face in loaded], supports, rows
+
+
+def solid(faces, upper, lower):
+    """A closed mesh between two copies of a patch of faces: `upper` and `lower` give each vertex its two points."""
+    used = sorted({v for face in faces for v in face})
+    index = {v: i for i, v in enumerate(used)}
+    count = len(used)
+    polygons = [[index[v] for v in face] for face in faces] + [[count + index[v] for v in reversed(face)] for face in faces]
+    halfedges = {(a, b) for face in faces for a, b in zip(face, face[1:] + face[:1])}
+    polygons += [[index[b], index[a], count + index[a], count + index[b]] for a, b in halfedges if (b, a) not in halfedges]
+    return Mesh.from_vertices_and_faces([list(upper[v]) for v in used] + [list(lower[v]) for v in used], polygons)
 
 
 def deck_blocks(mesh, owner):
-    """One closed block per coarse face: the patch thickened along the vertex normals."""
+    """One closed block per patch of faces: the patch thickened by DEPTH along the vertex normals."""
     points = np.array(mesh.vertices_attributes("xyz"))
     normals = np.array([mesh.vertex_normal(v) for v in mesh.vertices()])
     top, bottom = points + 0.5 * DEPTH * normals, points - 0.5 * DEPTH * normals
-    blocks = []
-    for patch in sorted(set(owner), key=str):
-        faces = [mesh.face_vertices(f) for f, o in zip(mesh.faces(), owner) if o == patch]
-        used = sorted({v for face in faces for v in face})
-        index = {v: i for i, v in enumerate(used)}
-        count = len(used)
-        polygons = [[index[v] for v in face] for face in faces] + [[count + index[v] for v in reversed(face)] for face in faces]
-        halfedges = {(a, b) for face in faces for a, b in zip(face, face[1:] + face[:1])}
-        polygons += [[index[b], index[a], count + index[a], count + index[b]] for a, b in halfedges if (b, a) not in halfedges]
-        blocks.append(Mesh.from_vertices_and_faces([top[v].tolist() for v in used] + [bottom[v].tolist() for v in used], polygons))
-    return blocks
+    patches = sorted(set(owner), key=str)
+    return [solid([mesh.face_vertices(f) for f, o in zip(mesh.faces(), owner) if o == patch], top, bottom) for patch in patches]
+
+
+def treads(mesh, rows, owner, riser=0.04):
+    """Steps on a sloping deck: every row of faces across the walkway gets a level tread at the height of its highest
+    point on the deck, a block between that level and the top of the deck; a node block that rises less than a step
+    becomes one level landing.
+    Rows that rise less than `riser` stay as they are."""
+    points = np.array(mesh.vertices_attributes("xyz"))
+    normals = np.array([mesh.vertex_normal(v) for v in mesh.vertices()])
+    top = points + 0.5 * DEPTH * normals
+    flat = set()  # node blocks that rise less than a step become level landings
+    for node in {o for o in owner if o[0] == "node"}:
+        heights = [top[v][2] for f, o in zip(mesh.faces(), owner) if o == node for v in mesh.face_vertices(f)]
+        if max(heights) - min(heights) < 0.2:
+            flat.add(node)
+    rows = [o if o in flat else r for r, o in zip(rows, owner)]
+    steps = []
+    for row in sorted(set(rows), key=str):
+        faces = [mesh.face_vertices(f) for f, r in zip(mesh.faces(), rows) if r == row]
+        heights = [top[v][2] for face in faces for v in face]
+        if max(heights) - min(heights) < riser:
+            continue
+        level = top.copy()
+        level[:, 2] = max(heights)
+        steps.append(solid(faces, level, top))
+    return steps
+
+
+def footings(mesh, supports, reach=0.6, depth=0.3):
+    """A plinth under every foot, as the steel footings of Striatus: a box under the edge of the foot, longer than the
+    walkway by the balustrades, reaching `reach` out of the deck and down to `depth` below the ground. A lifted foot
+    stands on a plinth down to the ground, its landing."""
+    points = np.array(mesh.vertices_attributes("xyz"))
+    plinths = []
+    for loop in mesh.vertices_on_boundaries():
+        loop = loop[:-1] if loop[0] == loop[-1] else loop
+        if not supports.intersection(loop) or supports.issuperset(loop):
+            continue
+        k = next(i for i, v in enumerate(loop) if v in supports and loop[i - 1] not in supports)
+        loop = loop[k:] + loop[:k]
+        runs, run = [], []
+        for v in loop:
+            if v in supports:
+                run.append(v)
+            elif run:
+                runs.append(run)
+                run = []
+        runs += [run] if run else []
+        for run in runs:
+            foot = points[run]
+            u = foot[-1] - foot[0]
+            u[2] = 0
+            u /= np.linalg.norm(u)
+            inside = np.mean([points[w] for v in run for w in mesh.vertex_neighbors(v) if w not in supports], axis=0)
+            d = foot.mean(axis=0) - inside
+            d[2] = 0
+            d -= u * (d @ u)
+            d /= np.linalg.norm(d)
+            a, b = foot[0] - 0.45 * u, foot[-1] + 0.45 * u
+            z = foot[:, 2].min()
+            corners = [a - 0.3 * d, b - 0.3 * d, b + reach * d, a + reach * d]
+            upper = [[p[0], p[1], z] for p in corners]
+            lower = [[p[0], p[1], min(z, 0.0) - depth] for p in corners]
+            plinths.append(solid([[0, 1, 2, 3]], upper, lower))
+    return plinths
 
 
 def free_edges(mesh, supports):
@@ -258,27 +333,48 @@ def balustrade_blocks(mesh, chain, owner):
     return walls
 
 
-bridges = {}
-for name, (skeleton, form, force, scale) in results.items():
-    mesh, owner, supports = surface(skeleton, form, graphs[name])
-    deck = deck_blocks(mesh, owner)
-    walls = [block for chain in free_edges(mesh, supports) for block in balustrade_blocks(mesh, chain, owner)]
-    bridges[name] = deck, walls
-    print(f"5. {name}: {len(deck)} deck blocks, {len(walls)} balustrade blocks, {len(deck) + len(walls)} in all")
+def materialise(skeleton, form, lines, steps=False):
+    """Deck, balustrade, footing and tread blocks of one thrust network, and its tension ties as lines on the ground."""
+    mesh, owner, supports, rows = surface(skeleton, form, lines)
+    return {
+        "deck": deck_blocks(mesh, owner),
+        "balustrades": [block for chain in free_edges(mesh, supports) for block in balustrade_blocks(mesh, chain, owner)],
+        "footings": footings(mesh, supports),
+        "treads": treads(mesh, rows, owner) if steps else [],
+        "ties": [Line([*line.start[:2], 0.0], [*line.end[:2], 0.0]) for line in lines],
+    }
 
-# viewer: the six bridges on the grid of step 4, deck and balustrade blocks in grey with their joints outlined
-viewer = Viewer()
-viewer.config.renderer.show_grid = False
-spacing = 22.0
-for k, (name, (deck, walls)) in enumerate(bridges.items()):
-    move = Translation.from_vector([spacing * (k % 3), -spacing * (k // 3), 0])
-    group = viewer.scene.add_group(name=name)
-    for block, shade in [(b, 70) for b in deck] + [(b, 45) for b in walls]:
-        group.add(block.transformed(move), facecolor=Color.grey().lightened(shade), show_lines=False)
-        for u, v in block.edges():
-            if len(block.edge_faces((u, v))) == 2 and block.edge_faces((u, v)) and abs(np.dot(block.face_normal(block.edge_faces((u, v))[0]), block.face_normal(block.edge_faces((u, v))[1]))) < 0.5:
-                group.add(Line(*block.edge_coordinates((u, v))).transformed(move), linecolor=Color.grey().darkened(50), linewidth=1)
-viewer.renderer.camera.target = [spacing, -spacing / 2, 0]
-viewer.renderer.camera.position = [spacing, -3.0 * spacing, 3.0 * spacing]
-viewer.show()
+
+def show(bridges, spacing=22.0, columns=3, view=None):
+    """The bridges on a grid in compas_viewer: blocks in grey, darker for the balustrades and footings, their
+    joints outlined, the tension ties as thin black lines on the ground. `view` is an optional camera target and
+    position."""
+    viewer = Viewer()
+    viewer.config.renderer.show_grid = False
+    for k, (name, parts) in enumerate(bridges.items()):
+        move = Translation.from_vector([spacing * (k % columns), -spacing * (k // columns), 0])
+        group = viewer.scene.add_group(name=name)
+        for key, shade in (("deck", 70), ("treads", 80), ("balustrades", 45), ("footings", 10)):
+            for block in parts[key]:
+                group.add(block.transformed(move), facecolor=Color.grey().lightened(shade), show_lines=False)
+                for edge in block.edges():
+                    faces = block.edge_faces(edge)
+                    if None not in faces and abs(np.dot(block.face_normal(faces[0]), block.face_normal(faces[1]))) < 0.5:
+                        group.add(Line(*block.edge_coordinates(edge)).transformed(move), linecolor=Color.grey().darkened(50), linewidth=1)
+        for tie in parts["ties"]:
+            group.add(tie.transformed(move), linecolor=Color.black(), linewidth=2)
+    rows = (len(bridges) + columns - 1) // columns
+    middle = [spacing * (columns - 1) / 2, -spacing * (rows - 1) / 2, 0]
+    target, position = view or (middle, [middle[0], middle[1] - 2.5 * spacing, 2.5 * spacing])
+    viewer.renderer.camera.target = target
+    viewer.renderer.camera.position = position
+    viewer.show()
+
+
+bridges = {name: materialise(skeleton, form, graphs[name]) for name, (skeleton, form, force, scale) in results.items()}
+for name, parts in bridges.items():
+    print(f"5. {name}: {len(parts['deck'])} deck blocks, {len(parts['balustrades'])} balustrade blocks, {len(parts['footings'])} footings")
+
+# viewer: the six bridges on the grid of step 4
+show(bridges)
 ```

@@ -35,4 +35,5 @@
 - `mcp_brg_tna_compas_striatus_topologies`: Six other topologies from a skeleton: Y, X, star, H, ring 3, ring 4
 - `mcp_brg_tna_compas_striatus_blocks`: Striatus deck and balustrade blocks rebuilt on the thrust network
 - `mcp_brg_tna_compas_striatus_skeleton_bridges`: The six skeleton topologies cut into deck and balustrade blocks
+- `mcp_brg_tna_compas_striatus_skeleton_stairs`: Stairs from the skeleton topologies with the feet at different heights
 - `mcp_brg_tna_compas_armadillo_courses_on_rhinovault`: The Armadillo courses and voussoirs on five RhinoVAULT examples
