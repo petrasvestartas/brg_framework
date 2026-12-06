@@ -2,8 +2,8 @@ Skeleton stairs, tna_striatus_skeleton_ramps.py: stairs between floors on both s
 
 In vertical equilibrium the supports of the thrust network need not lie on one level. Here every leaf of the graph
 carries its height as its z, and the compression-only network keeps those supports where they are. Here a stair climbs between two buildings facing each other across a 14 m gap, one
-floor (3.5 m) per flight: a flight starts on a floor of one building, meets a landing in the middle of the gap, the
-middle station, and goes on to the next floor of the other building; the next flight turns half round and jumps back.
+floor (3.5 m) per flight: a flight starts on a floor of one building, branches soon after it, 4 m out, and its
+branches climb across the gap to the next floor of the other building; the next flight turns half round and jumps back.
 Every floor of both buildings is a flat slab.
 
 Each flight is first designed, then fitted, as Striatus was (Dell'Endice et al. 2023, sec. 2): the skeleton pattern
@@ -12,15 +12,15 @@ little in the middle so that it arches. The compression-only network closest to 
 force densities of a coarse form diagram, without trial loops: a few seconds a flight. Only the deck blocks are shown,
 no balustrades yet. Every walkway ends flush on the edge of its slab.
 
-- Y: one way up, two ways out.
-- lambda: two ways up, one way out.
+- Y: one way up, branching into two.
+- lambda: two ways up, joining into one.
 - X: two ways up, two ways out.
 
 The script carries the functions of the topologies and bridges examples, so it is one file.
 
 Source: `examples/striatus/06_skeleton_ramps.py` of https://github.com/petrasvestartas/template_tiling. Form finding and stereotomy after Bhooshan et al., "The Striatus bridge", Architecture, Structures and Construction 2, 2022, Figs. 9 and 10; best fit to a designed target after Dell'Endice et al., Engineering Structures 292, 2023, 116534, sec. 2.
 
-Result: Y best fit 11 cm RMS (at most 51 cm) from its ramp, lambda 7 cm (19 cm), X 10 cm (25 cm); 18, 17 and 22 deck blocks a flight, three flights each, zigzagging between floors on both sides of a 14 m gap, walkways 2.8 m wide and ending flush on the slab edges; the three in grey with their joints outlined, the floors as slabs.
+Result: Y best fit 14 cm RMS (at most 41 cm) from its ramp, lambda 10 cm (26 cm), X 11 cm (35 cm); 19, 15 and 24 deck blocks a flight, three flights each, branching 4 m from the lower floor and zigzagging between floors on both sides of a 14 m gap, walkways 2.8 m wide and ending flush on the slab edges; the three in grey with their joints outlined, the floors as slabs.
 
 Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_skeleton 2.0.1`, `compas_viewer 2.0.2`.
 
@@ -674,7 +674,7 @@ def floors(span, levels, depth=2.5, thickness=0.3):
 
 # 1. one flight between two floors across the gap between two buildings: (lines with the height of every foot as the z
 # of its leaf), in metres. The lower feet land on a floor on one side (y = -GAP / 2), the higher on the next floor on
-# the other side (y = GAP / 2); the node in the middle of the gap is the landing half way, the middle station
+# the other side (y = GAP / 2); the branch point is near the lower floor
 HOP = 3.5  # the height of a floor
 FLOORS = 3  # flights, one floor each
 GAP = 14.0  # between the faces of the two buildings
@@ -683,10 +683,11 @@ WIDTH = 1.4  # walkways 2.8 m wide
 DENSITY = 1  # a coarse form diagram: a few seconds a flight
 STIFF = 5.0  # softer free edges than on the bridges: the thrust spreads across the walkway, which stays level like a ramp
 a, b = -GAP / 2, GAP / 2
+n = [0, a + 4.0, 0]  # the branch point, 4 m out from the lower floor: a short stem, then the long branches
 flights = {
-    "Y": [Line([0, 0, 0], [-3, a, 0]), Line([0, 0, 0], [-6, b, HOP]), Line([0, 0, 0], [5, b, HOP])],  # one way up, two ways out
-    "lambda": [Line([0, 0, 0], [-6, a, 0]), Line([0, 0, 0], [5, a, 0]), Line([0, 0, 0], [2, b, HOP])],  # two ways up, one way out
-    "X": [Line([0, 0, 0], [-6, a, 0]), Line([0, 0, 0], [4, a, 0]), Line([0, 0, 0], [-4, b, HOP]), Line([0, 0, 0], [6, b, HOP])],  # two up, two out
+    "Y": [Line([-1, a, 0], n), Line(n, [-7, b, HOP]), Line(n, [6, b, HOP])],  # one way up, branching into two
+    "lambda": [Line([-5, a, 0], n), Line([4, a, 0], n), Line(n, [1, b, HOP])],  # two ways up, joining into one
+    "X": [Line([-5, a, 0], n), Line([4, a, 0], n), Line(n, [-6, b, HOP]), Line(n, [6, b, HOP])],  # two up, two out
 }
 
 
