@@ -10,7 +10,7 @@ Each flight is first designed, then fitted, as Striatus was (Dell'Endice et al. 
 gives the plan, walkways 2.8 m wide, and the target is a smooth ramp over it, level across the walkway and raised a
 little in the middle so that it arches. The compression-only network closest to that ramp is then found by fitting the
 force densities of a coarse form diagram, without trial loops: a few seconds a flight. Only the deck blocks are shown,
-no balustrades yet.
+no balustrades yet. Every walkway ends flush on the edge of its slab.
 
 - Y: one way up, two ways out.
 - lambda: two ways up, one way out.
@@ -20,7 +20,7 @@ The script carries the functions of the topologies and bridges examples, so it i
 
 Source: `examples/striatus/06_skeleton_ramps.py` of https://github.com/petrasvestartas/template_tiling. Form finding and stereotomy after Bhooshan et al., "The Striatus bridge", Architecture, Structures and Construction 2, 2022, Figs. 9 and 10; best fit to a designed target after Dell'Endice et al., Engineering Structures 292, 2023, 116534, sec. 2.
 
-Result: Y best fit 10 cm RMS (at most 26 cm) from its ramp, lambda 5 cm (14 cm), X 7 cm (20 cm); 17, 17 and 22 deck blocks a flight, three flights each, zigzagging between floors on both sides of a 14 m gap, walkways 2.8 m wide; the three in grey with their joints outlined, the floors as slabs.
+Result: Y best fit 11 cm RMS (at most 51 cm) from its ramp, lambda 7 cm (19 cm), X 10 cm (25 cm); 18, 17 and 22 deck blocks a flight, three flights each, zigzagging between floors on both sides of a 14 m gap, walkways 2.8 m wide and ending flush on the slab edges; the three in grey with their joints outlined, the floors as slabs.
 
 Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_skeleton 2.0.1`, `compas_viewer 2.0.2`.
 
@@ -690,6 +690,14 @@ flights = {
 }
 
 
+def landed(skeleton, form):
+    """The end of every walkway on the edge of its slab: the supports moved across onto the face of the building, so
+    the corners cut by the skeleton are squared off and the end lies flush along the slab."""
+    for vertex in form.vertices_where(is_support=True):
+        form.vertex_attribute(vertex, "y", math.copysign(GAP / 2, form.vertex_attribute(vertex, "y")))
+    return skeleton, form
+
+
 def best_fit(form, rise, plan=1.0, iterations=40):
     """Best-fit TNA as for Striatus (Dell'Endice et al. 2023, sec. 2.2): the deck is first designed as a target, then
     the compression-only network closest to it is found. The target keeps the plan of the form diagram and, for the
@@ -765,7 +773,7 @@ def best_fit(form, rise, plan=1.0, iterations=40):
 # the stairs for now). The flight is repeated from floor to floor: one floor higher, PITCH further along and turned
 # half round each time, so that the stair jumps from one side of the gap to the other
 RISE = 0.6  # the ramp raised by this much in the middle, in metres, so that it arches
-results = {name: form_diagram(lines) for name, lines in flights.items()}
+results = {name: landed(*form_diagram(lines)) for name, lines in flights.items()}
 fits = {name: best_fit(form, RISE) for name, (skeleton, form) in results.items()}
 climb = [Translation.from_vector([PITCH * k, 0, HOP * k]) * Rotation.from_axis_and_angle([0, 0, 1], math.pi * k) for k in range(FLOORS)]
 built = {}
