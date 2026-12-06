@@ -178,7 +178,18 @@ def thrust_network(lines, zmax=2.2):
 
 
 DEPTH = 0.16
-SECTION = np.array([[0.0, -0.08], [0.3, -0.08], [0.0, 0.9], [-0.12, 0.9], [-0.09, 0.45], [0.0, 0.08]])  # out of the deck, up, in metres: wide at the foot, leaning in
+SECTION = np.array(
+    [[0.0, -0.08], [0.45, -0.08], [0.06, 0.95], [-0.1, 0.95], [-0.1, 0.08], [0.0, 0.08]]
+)  # out of the deck, up, in metres: the outline of the hollow balustrade profile of Striatus, a wedge wide at the foot
+
+
+def _outer(y):  # the outer, leaning face of the profile at the height y
+    (x0, y0), (x1, y1) = SECTION[1], SECTION[2]
+    return x0 + (x1 - x0) * (y - y0) / (y1 - y0)
+
+
+RIBS = np.array([[[0.0, 0.08], [_outer(0.3), 0.3]], [[_outer(0.3), 0.3], [-0.1, 0.55]], [[-0.1, 0.55], [_outer(0.75), 0.75]]])  # the zigzag ribs inside it
+WALL = 0.025  # the thickness of the printed walls of the profile, in metres
 LEG = 3.0  # the widest a foot may be, in metres; a wider bridge is scaled down
 BLOCK = 3.0  # the plan area of a block, in square metres
 SMALL = 0.4  # the area of a block too small to stand on its own, in square metres
@@ -508,12 +519,44 @@ def solid(faces, upper, lower):
 
 
 def deck_blocks(mesh, owner):
-    """One closed block per patch of faces: the patch thickened by DEPTH along the vertex normals."""
+    """One closed block per patch of faces: the patch thickened by DEPTH along the vertex normals, every joint between
+    two blocks one plane (Fig. 16 of Bhooshan et al. 2022), so the blocks meet on flat faces and can be assembled.
+
+    The plane of a joint is fitted to the top and bottom points of all its vertices. A joint vertex of a block is moved
+    onto the planes of the joints it lies on, the least it can: onto the one plane in the middle of a joint, onto the
+    line where two planes meet at a corner. Both blocks of a joint share its plane, so their faces match."""
     points = np.array(mesh.vertices_attributes("xyz"))
     normals = np.array([mesh.vertex_normal(v) for v in mesh.vertices()])
     top, bottom = points + 0.5 * DEPTH * normals, points - 0.5 * DEPTH * normals
-    patches = sorted(set(owner), key=str)
-    return [solid([mesh.face_vertices(f) for f, o in zip(mesh.faces(), owner) if o == patch], top, bottom) for patch in patches]
+    block_of = dict(zip(mesh.faces(), owner))
+    joints = {}  # (block, block) -> the vertices of the joint between them
+    for f in mesh.faces():
+        for u, v in mesh.face_halfedges(f):
+            g = mesh.halfedge_face((v, u))
+            if g is not None and block_of[g] != block_of[f]:
+                joints.setdefault(frozenset((block_of[f], block_of[g])), set()).update((u, v))
+    planes = {}
+    for pair, vertices in joints.items():
+        cloud = np.concatenate([top[list(vertices)], bottom[list(vertices)]])
+        centre = cloud.mean(axis=0)
+        normal = np.linalg.svd(cloud - centre)[2][-1]
+        planes[pair] = (normal, normal @ centre)
+
+    def onto(x, on):  # the nearest point to x on all the planes `on`
+        if not on:
+            return x
+        m = np.array([n for n, _ in on])
+        d = np.array([c for _, c in on])
+        return x - m.T @ np.linalg.solve(m @ m.T + 1e-9 * np.eye(len(on)), m @ x - d)
+
+    blocks = []
+    for patch in sorted(set(owner), key=str):
+        faces = [mesh.face_vertices(f) for f, o in zip(mesh.faces(), owner) if o == patch]
+        on = {v: [planes[pair] for pair, vertices in joints.items() if patch in pair and v in vertices] for face in faces for v in face}
+        upper = {v: onto(top[v], on[v][:2]) for v in on}
+        lower = {v: onto(bottom[v], on[v][:2]) for v in on}
+        blocks.append(solid(faces, upper, lower))
+    return blocks
 
 
 def free_edges(mesh, supports):
@@ -563,9 +606,14 @@ def balustrade_blocks(mesh, chain, owner):
     s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points[chain], axis=0), axis=1))])
     sections = []
     for v, (out, z) in zip(chain, frames):
-        normal = np.array(mesh.vertex_normal(v))
-        bottom, top = points[v] - 0.5 * DEPTH * normal, points[v] + 0.5 * DEPTH * normal
-        sections.append([bottom, bottom + SECTION[1][0] * out] + [points[v] + x * out + y * z for x, y in SECTION[2:-1]] + [top])
+        sections.append([points[v] + x * out + y * z for x, y in SECTION])
+    # the printed walls of the profile, as on Striatus: its outline and the zigzag ribs inside, each a thin strip
+    strips = [(SECTION[i], SECTION[(i + 1) % len(SECTION)]) for i in range(len(SECTION))] + [tuple(rib) for rib in RIBS]
+    strips2d = []
+    for a, b in strips:
+        across = np.array([b[1] - a[1], a[0] - b[0]]) / np.linalg.norm(b - a) * 0.5 * WALL
+        strips2d.append([a - across, b - across, b + across, a + across])
+    walls2d = [[[points[v] + x * out + y * z for x, y in strip] for v, (out, z) in zip(chain, frames)] for strip in strips2d]
     # the deck block along every edge of the chain, and the joints where it changes
     face_of = {}
     for f, block in zip(mesh.faces(), owner):
@@ -579,9 +627,8 @@ def balustrade_blocks(mesh, chain, owner):
     if len(cuts) > 2 and s[cuts[-1]] - s[cuts[-2]] < 0.3:
         cuts.pop(-2)
     walls = []
-    for start, end in zip(cuts, cuts[1:]):
-        rings = sections[start : end + 1]
-        walls.append(loft(rings))
+    for start, end in zip(cuts, cuts[1:]):  # every block flat at both ends, its walls lofted along the edge
+        walls.append(joined([loft(strip[start : end + 1]) for strip in walls2d]))
     # as on Striatus, a wall that reaches a foot ends in a steel shoe that carries the curve of the arch on to the
     # ground: every point of the end section runs on along the tangent of the wall's edge at the foot, down to the
     # ground in front of the foot
@@ -607,6 +654,16 @@ def loft(rings):
         polygons += [[p + i, p + (i + 1) % count, q + (i + 1) % count, q + i] for i in range(count)]
     polygons += [list(range(count))[::-1], list(range((len(rings) - 1) * count, len(rings) * count))]
     return Mesh.from_vertices_and_faces([list(map(float, p)) for ring in rings for p in ring], polygons)
+
+
+def joined(meshes):
+    """One mesh of several."""
+    vertices, faces = [], []
+    for mesh in meshes:
+        index = {v: len(vertices) + i for i, v in enumerate(mesh.vertices())}
+        vertices += [mesh.vertex_coordinates(v) for v in mesh.vertices()]
+        faces += [[index[v] for v in mesh.face_vertices(f)] for f in mesh.faces()]
+    return Mesh.from_vertices_and_faces(vertices, faces)
 
 
 def materialise(skeleton, form, lines):
