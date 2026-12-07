@@ -37,3 +37,4 @@
 - `mcp_brg_tna_compas_striatus_skeleton_bridges`: The six skeleton topologies cut into deck and balustrade blocks
 - `mcp_brg_tna_compas_striatus_skeleton_ramps`: Smooth ramps from the skeleton topologies with the feet at different heights
 - `mcp_brg_tna_compas_armadillo_courses_on_rhinovault`: The Armadillo courses and voussoirs on five RhinoVAULT examples
+- `mcp_brg_tna_compas_armadillo_courses_from_selected_edges`: Courses from selected outline edges of four RhinoVAULT vaults, running bond with L-shaped corner stones, curved, straight-edged and regularized
