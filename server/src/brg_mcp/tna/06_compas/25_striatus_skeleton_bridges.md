@@ -8,7 +8,7 @@ The uneven tree of step 4 becomes a bridge in the way Striatus was materialised 
    the faces of the pattern that come from the two coarse quads of one segment, so a block spans the walkway and is
    about as long as it is wide, its joints are the edges of the coarse mesh, and the three blocks around a node of
    three lines are pentagons meeting in a Y at the node, as on Striatus. Every joint is made
-   straight in the plan between the two corners where it ends, the faces inside the block evened out after it, and
+   straight in the plan between the two corners where it ends and lies on the smooth curved deck, and
    the blocks are thickened by 0.17 m along the normals, every joint one plane shared by its two blocks (Fig. 16), so
    the blocks meet on flat faces and can be assembled.
 2. Balustrades: a wall on every free edge, from foot to foot or around an opening, standing on the edge of the deck,
@@ -31,7 +31,7 @@ The script repeats the form finding of the topologies example, so it is one file
 
 Source: `examples/striatus/05_skeleton_bridges.py` of https://github.com/petrasvestartas/template_tiling. Bhooshan et al., "The Striatus bridge: computational design and robotic fabrication of an unreinforced, 3D-concrete-printed, masonry arch bridge", Architecture, Structures and Construction 2, 2022, Fig. 10.
 
-Result: tree 13 deck and 26 balustrade blocks: three pentagons in a Y at each of the three branches, one block about as long as wide on every other segment; deck curved in section, every free edge one smooth curve running on with the arch to the corners of the feet, balustrades in the sharp-cornered printed Striatus section (1.22 m, lip under the deck, hollow), drawn with their joints and sharp edges only, the walls running on to the corners of the five feet; no steel feet, foundations or ties.
+Result: tree 13 deck and 26 balustrade blocks: three pentagons in a Y at each of the three branches, one block about as long as wide on every other segment; deck curved in section, every free edge one smooth curve running on with the arch to the corners of the feet, smooth curved deck blocks, balustrades deeper at the crown in the sharp-cornered printed Striatus section (1.22 m, lip under the deck, hollow), drawn with their joints and sharp edges only, the walls running on to the corners of the five feet; no steel feet, foundations or ties.
 
 Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_skeleton 2.0.1`, `compas_viewer 2.0.2`.
 
@@ -238,6 +238,7 @@ CORNERS = [
 ]  # its sharp corners, drawn along the walls
 WALL = 0.025  # the thickness of the printed walls of the profile, in metres
 LEG = 3.0  # the widest a foot may be, in metres; a wider bridge is scaled down
+GROW = 0.5  # the balustrade profile is this much deeper at the crown than at the feet, as the arches of Striatus
 SMOOTH = (1.2, 1.2, 2.5)  # the free edges are smoothed over about this length in plan and in height, in metres, so
 # they turn as the B-spline boundary of the subdivided guide mesh of Striatus does, and rise and fall without waves
 REFINE = 1  # every face of the pattern split in four once more, so that the blocks are smooth
@@ -375,7 +376,7 @@ def surface(skeleton, form, lines):
     # foot to foot
     for _ in range(REFINE):
         mesh, owner, supports = refined(mesh, owner, supports)
-    # 8. every joint a straight line between the two corners where it ends, in space, the faces around it following
+    # 8. every joint a straight line in plan between the two corners where it ends, on the curved surface in height
     block_of = dict(zip(mesh.faces(), owner))
     spokes = {}
     for u, v in mesh.edges():
@@ -398,13 +399,17 @@ def surface(skeleton, form, lines):
             xyz = np.array([mesh.vertex_coordinates(v) for v in chain])
             t = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(xyz[:, :2], axis=0), axis=1))])
             t /= t[-1]
-            for v, s in zip(chain[1:-1], t[1:-1]):
-                mesh.vertex_attributes(v, "xyz", (1 - s) * xyz[0] + s * xyz[-1])
+            for v, s, z in zip(chain[1:-1], t[1:-1], xyz[1:-1, 2]):  # straight in plan, on the curved surface in height
+                mesh.vertex_attributes(v, "xyz", [*((1 - s) * xyz[0][:2] + s * xyz[-1][:2]), z])
                 fixed.add(v)
     free = [v for v in mesh.vertices() if v not in fixed and not mesh.is_vertex_on_boundary(v)]
-    for _ in range(40):  # the faces inside a block evened out between its straight joints and its free edges
-        for v in free:
-            mesh.vertex_attributes(v, "xyz", np.mean([mesh.vertex_coordinates(w) for w in mesh.vertex_neighbors(v)], axis=0))
+    inside = [v for v in mesh.vertices() if not mesh.is_vertex_on_boundary(v)]
+    for _ in range(40):  # the faces evened out, the joints held in plan only, so the deck is one smooth surface
+        for v in inside:
+            x, y, z = np.mean([mesh.vertex_coordinates(w) for w in mesh.vertex_neighbors(v)], axis=0)
+            if v in fixed:
+                x, y = mesh.vertex_coordinates(v)[:2]
+            mesh.vertex_attributes(v, "xyz", [x, y, z])
     return mesh, owner, supports, scale
 
 
@@ -652,7 +657,9 @@ def balustrade_blocks(mesh, chain, owner):
     normal = np.stack([tangent[:, 1], -tangent[:, 0]], axis=1) / np.linalg.norm(tangent, axis=1)[:, None]
     normal *= np.sign(np.sum(normal * (PROFILE - PROFILE.mean(axis=0))))  # outward
     rims = [PROFILE + 0.5 * WALL * normal, PROFILE - 0.5 * WALL * normal]
-    rims = [[[points[v] + x * out + y * z for x, y in rim] for v, (out, z) in zip(chain, frames)] for rim in rims]
+    # as on Striatus, the balustrade is deeper where the arch is high: its profile grows by up to GROW at the crown
+    grow = [1.0 + GROW * max(points[v][2], 0.0) / max(points[:, 2].max(), 1e-9) for v in chain]
+    rims = [[[points[v] + x * out + y * g * z for x, y in rim] for v, (out, z), g in zip(chain, frames, grow)] for rim in rims]
     # the deck block along every edge of the chain, and the joints where it changes
     face_of = {}
     for f, block in zip(mesh.faces(), owner):
