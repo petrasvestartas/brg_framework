@@ -779,6 +779,5 @@ for name, parts in bridges.items():
     print(f"5. {name}: {len(parts['deck'])} deck blocks, {len(parts['balustrades'])} balustrade blocks")
 
 # viewer: the bridge, and its deck blocks taken apart with the print section on their joints
-if SHOW_BRIDGES:
-    show({**bridges, **{f"{name}, exploded": exploded(parts) for name, parts in bridges.items()}}, spacing=26.0)
+show({**bridges, **{f"{name}, exploded": exploded(parts) for name, parts in bridges.items()}}, spacing=26.0)
 ```
