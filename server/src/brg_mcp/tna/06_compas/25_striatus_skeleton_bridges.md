@@ -20,7 +20,7 @@ The uneven tree of step 4 becomes a bridge in the way Striatus was materialised 
    flat at both ends.
 3. Straight outlines, curved sections: the pattern is split in four once more so the deck is curved in section, every
    free edge is a straight line in plan between the corners of its block (Fig. 7), and the profile of the balustrade
-   is a smooth curve through the traced points, so the blocks are flat only where they are cut, on their joints. The
+   keeps the sharp corners of the traced print path, so the blocks are flat only where they are cut, on their joints. The
    bridges stand on their printed blocks alone: the steel feet, foundations and ties of Striatus are left out.
 4. Print sections: the deck blocks are hollow, a top and a bottom skin with six cells between V-shaped webs across
    the walkway, three in each half of the block, traced from the print paths (Bhooshan et al. 2022, Fig. 13f). Shown
@@ -30,7 +30,7 @@ The script repeats the form finding of the topologies example, so it is one file
 
 Source: `examples/striatus/05_skeleton_bridges.py` of https://github.com/petrasvestartas/template_tiling. Bhooshan et al., "The Striatus bridge: computational design and robotic fabrication of an unreinforced, 3D-concrete-printed, masonry arch bridge", Architecture, Structures and Construction 2, 2022, Fig. 10.
 
-Result: tree 13 deck and 26 balustrade blocks: three pentagons in a Y at each of the three branches, one block about as long as wide on every other segment; deck curved in section, every free edge straight between block corners, balustrades in the printed Striatus section (1.22 m, lip under the deck, zigzag ribs) outlined only at their flat joints, the walls running on to the corners of the five feet; no steel feet, foundations or ties.
+Result: tree 13 deck and 26 balustrade blocks: three pentagons in a Y at each of the three branches, one block about as long as wide on every other segment; deck curved in section, every free edge straight between block corners, balustrades in the sharp-cornered printed Striatus section (1.22 m, lip under the deck, zigzag ribs), drawn with their joints and sharp edges only, the walls running on to the corners of the five feet; no steel feet, foundations or ties.
 
 Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_skeleton 2.0.1`, `compas_viewer 2.0.2`.
 
@@ -217,27 +217,24 @@ SECTION = np.array(
     ]
 )
 
-
-def curved(polygon, samples=4):
-    """A closed polygon as a smooth closed curve through its points (centripetal Catmull-Rom), `samples` per side."""
-    n, out = len(polygon), []
-    for i in range(n):
-        p0, p1, p2, p3 = (polygon[(i + k) % n] for k in (-1, 0, 1, 2))
-        t0 = 0.0
-        t1 = t0 + np.linalg.norm(p1 - p0) ** 0.5
-        t2 = t1 + np.linalg.norm(p2 - p1) ** 0.5
-        t3 = t2 + np.linalg.norm(p3 - p2) ** 0.5
-        for t in np.linspace(t1, t2, samples, endpoint=False):
-            a1 = (t1 - t) / (t1 - t0) * p0 + (t - t0) / (t1 - t0) * p1
-            a2 = (t2 - t) / (t2 - t1) * p1 + (t - t1) / (t2 - t1) * p2
-            a3 = (t3 - t) / (t3 - t2) * p2 + (t - t2) / (t3 - t2) * p3
-            b1 = (t2 - t) / (t2 - t0) * a1 + (t - t0) / (t2 - t0) * a2
-            b2 = (t3 - t) / (t3 - t1) * a2 + (t - t1) / (t3 - t1) * a3
-            out.append((t2 - t) / (t2 - t1) * b1 + (t - t1) / (t2 - t1) * b2)
-    return np.array(out)
-
-
-PROFILE = curved(SECTION)  # the profile as printed: a smooth curve through the traced points, not a polygon
+PROFILE = SECTION  # the profile as printed: straight sides with sharp corners, as on Striatus
+CORNERS = [
+    i
+    for i in range(len(SECTION))
+    if np.degrees(
+        np.arccos(
+            np.clip(
+                (SECTION[i] - SECTION[i - 1])
+                @ (SECTION[(i + 1) % len(SECTION)] - SECTION[i])
+                / np.linalg.norm(SECTION[i] - SECTION[i - 1])
+                / np.linalg.norm(SECTION[(i + 1) % len(SECTION)] - SECTION[i]),
+                -1,
+                1,
+            )
+        )
+    )
+    > 30
+]  # its sharp corners, drawn along the walls
 RIBS = np.array([[[-0.068, 0.756], [0.18, 0.42]], [[-0.02, 0.388], [0.192, 0.308]], [[0.052, 0.072], [0.432, 0.052]], [[0.064, -0.104], [0.18, -0.184]]])  # the zigzag ribs inside it (Fig. 14f)
 WALL = 0.025  # the thickness of the printed walls of the profile, in metres
 LEG = 3.0  # the widest a foot may be, in metres; a wider bridge is scaled down
@@ -620,10 +617,12 @@ def balustrade_blocks(mesh, chain, owner):
     for start, end in zip(cuts, cuts[1:]):  # every block flat at both ends, its walls lofted along the edge
         outer, inner = (rim[start : end + 1] for rim in rims)
         wall = joined([shell(outer, inner)] + [loft(strip[start : end + 1]) for strip in walls2d])
-        rows, count = len(outer), len(outer[0])  # its outline: the rings of its two flat ends, nothing along it
+        rows, count = len(outer), len(outer[0])  # its outline: the rings of its two flat ends and its sharp edges
         rings = [((k * rows + r) * count, count) for k in (0, 1) for r in (0, rows - 1)]
         rings += [(2 * rows * count + (j * rows + r) * 4, 4) for j in range(len(walls2d)) for r in (0, rows - 1)]
-        wall.attributes["outline"] = [(a + i, a + (i + 1) % n) for a, n in rings for i in range(n)]
+        outline = [(a + i, a + (i + 1) % n) for a, n in rings for i in range(n)]
+        outline += [(r * count + i, (r + 1) * count + i) for i in CORNERS for r in range(rows - 1)]  # its sharp edges
+        wall.attributes["outline"] = outline
         walls.append(wall)
     return walls
 
