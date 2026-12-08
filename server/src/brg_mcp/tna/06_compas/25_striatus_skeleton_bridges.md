@@ -1,12 +1,13 @@
-Skeleton bridges, tna_striatus_skeleton_bridges.py: the six thrust networks of `mcp_brg_tna_compas_striatus_topologies` cut into deck and balustrade blocks the way Striatus was materialised.
+Skeleton bridges, tna_striatus_skeleton_bridges.py: the thrust network of `mcp_brg_tna_compas_striatus_topologies` cut into deck and balustrade blocks the way Striatus was materialised.
 
-Each topology of step 4 becomes a bridge in the way Striatus was materialised (Bhooshan et al. 2022, Fig. 10):
+The uneven tree of step 4 becomes a bridge in the way Striatus was materialised (Bhooshan et al. 2022, Fig. 10):
 
 1. Deck blocks are the subdivision zones of the skeleton (Fig. 7b, Fig. 8b). Every bridge is first scaled down evenly
-   until its widest foot is 3 m across. compas_skeleton cuts every line into segments of about 1.5 m and builds two
-   coarse quads per segment, one on either side of its spine; the pattern subdivides them. Every block is one zone:
-   the faces of the pattern that come from the two coarse quads of one segment, so a block spans the walkway, its
-   joints are the edges of the coarse mesh and three blocks meet at a node of three lines in a Y. Every joint is made
+   until its widest foot is 3 m across. compas_skeleton cuts every line into segments about one walkway wide (2.6 m) and
+   builds two coarse quads per segment, one on either side of its spine; the pattern subdivides them. Every block is one zone:
+   the faces of the pattern that come from the two coarse quads of one segment, so a block spans the walkway and is
+   about as long as it is wide, its joints are the edges of the coarse mesh, and the three blocks around a node of
+   three lines are pentagons meeting in a Y at the node, as on Striatus. Every joint is made
    straight in the plan between the two corners where it ends, the faces inside the block evened out after it, and
    the blocks are thickened by 0.16 m along the normals, every joint one plane shared by its two blocks (Fig. 16), so
    the blocks meet on flat faces and can be assembled.
@@ -24,7 +25,7 @@ The script repeats the form finding of the topologies example, so it is one file
 
 Source: `examples/striatus/05_skeleton_bridges.py` of https://github.com/petrasvestartas/template_tiling. Bhooshan et al., "The Striatus bridge: computational design and robotic fabrication of an unreinforced, 3D-concrete-printed, masonry arch bridge", Architecture, Structures and Construction 2, 2022, Fig. 10.
 
-Result: Y 14 deck and 31 balustrade blocks, X 18 and 40, star 28 and 62, H 21 and 46, ring 3 25 and 53, ring 4 30 and 64, tree 23 and 48, comb 20 and 44, chain 28 and 58; every deck block one subdivision zone of the skeleton with straight planar joints, three blocks in a Y at every node, walkways 2.6 m wide with 0.9 m hollow balustrades, steel shoes at the feet; the nine bridges in grey with their joints outlined, the tension ties in black.
+Result: tree 13 deck and 30 balustrade blocks: three pentagons in a Y at each of the three branches, one block about as long as wide on every other segment, steel shoes at the five feet; the bridge in grey with its joints outlined, the tension ties in black.
 
 Tested with `compas 2.16.0`, `compas_tna 0.9.0`, `compas_skeleton 2.0.1`, `compas_viewer 2.0.2`.
 
@@ -47,12 +48,6 @@ from compas_viewer import Viewer
 
 def polar(radius, angle):
     return [radius * math.cos(math.radians(angle)), radius * math.sin(math.radians(angle)), 0]
-
-
-def ring(corners, legs):
-    """A closed loop of lines through the corners, and a leg from every corner outward, `legs` times as far out."""
-    loop = [Line(corners[i], corners[(i + 1) % len(corners)]) for i in range(len(corners))]
-    return loop + [Line(p, [legs * p[0], legs * p[1], 0]) for p in corners]
 
 
 def tree():
@@ -85,6 +80,7 @@ def split(lines, length=1.5):
 WIDTH = 1.3  # half the width of the walkway, in metres, before the bridge is scaled: wide, as on Striatus
 PULL = 25.0  # how much harder the faces pull at a node of three or more lines than along a walkway
 STIFF = 80.0  # the force density of the free edges, against 1 inside
+SEGMENT = 2.6  # every line cut into segments about one walkway wide: one deck block each, as long as it is wide (Fig. 8b)
 DENSITY = 2  # subdivisions of the skeleton's quads: the resolution of the form diagram
 
 
@@ -133,7 +129,7 @@ def form_diagram(lines):
     the lines. The height of every foot is the z of its leaf of the graph (0 on the ground). Returns the skeleton and
     the form diagram."""
     plan = [Line([*line.start[:2], 0], [*line.end[:2], 0]) for line in lines]
-    skeleton = Skeleton(split(plan))
+    skeleton = Skeleton(split(plan, SEGMENT))
     skeleton.node_width = WIDTH
     skeleton.leaf_angle = 0
     skeleton.density = DENSITY
@@ -185,26 +181,7 @@ def thrust_network(lines, zmax=2.2):
 # 1. the spine graphs, in metres
 centre = [0, 0, 0]
 graphs = {
-    "Y": [Line(centre, polar(r, a)) for r, a in ((7.5, 95), (6.0, 200), (8.0, 320))],
-    "X": [Line(centre, polar(r, a)) for r, a in ((7.0, 35), (6.0, 120), (8.0, 200), (6.5, 300))],
-    "star": [Line(centre, polar(r, a)) for r, a in ((7.5, 0), (6.0, 50), (7.0, 115), (8.0, 170), (6.5, 235), (7.5, 290))],
-    "H": [Line([-3.5, -0.5, 0], [3, 0.5, 0]), Line([-3.5, -0.5, 0], [-8, 3.5, 0]), Line([-3.5, -0.5, 0], [-6.5, -6, 0]), Line([3, 0.5, 0], [6, 6, 0]), Line([3, 0.5, 0], [8.5, -3.5, 0])],
-    "ring 3": ring([[0.5, 4.5, 0], [-4.5, -2.5, 0], [3.5, -2, 0]], 2.0),
-    "ring 4": ring([[-4, -3.5, 0], [4.5, -2.5, 0], [3, 4, 0], [-3, 3, 0]], 1.9),
     "tree": grow(tree(), 1.4),
-    "comb": grow([Line([-6, 1, 0], [-2.5, 0, 0]), Line([-2.5, 0, 0], [2, 0, 0]), Line([2, 0, 0], [5.5, 2.5, 0]), Line([-2.5, 0, 0], [-4, -4.5, 0]), Line([2, 0, 0], [3.5, -5.5, 0])], 1.4),
-    "chain": grow(
-        [
-            Line([-5, 1, 0], [0, -0.5, 0]),
-            Line([0, -0.5, 0], [4.5, 1.5, 0]),
-            Line([-5, 1, 0], [-8, 4, 0]),
-            Line([-5, 1, 0], [-7, -3.5, 0]),
-            Line([0, -0.5, 0], [1, -5.5, 0]),
-            Line([4.5, 1.5, 0], [7.5, 4, 0]),
-            Line([4.5, 1.5, 0], [6.5, -2.5, 0]),
-        ],
-        1.3,
-    ),
 }
 
 
@@ -568,6 +545,7 @@ def show(bridges, spacing=22.0, columns=3, view=None):
     viewer = Viewer()
     viewer.config.renderer.show_grid = False
     viewer.renderer.view = "ortho"
+    columns = min(columns, len(bridges))
     for k, (name, parts) in enumerate(bridges.items()):
         move = Translation.from_vector([spacing * (k % columns), -spacing * (k // columns), 0])
         group = viewer.scene.add_group(name=name)
@@ -582,7 +560,7 @@ def show(bridges, spacing=22.0, columns=3, view=None):
             group.add(tie.transformed(move), linecolor=Color.black(), linewidth=2)
     rows = (len(bridges) + columns - 1) // columns
     middle = [spacing * (columns - 1) / 2, -spacing * (rows - 1) / 2, 0]
-    half = 0.52 * spacing * min(columns, len(bridges))  # half the width in view
+    half = 0.52 * spacing * columns  # half the width in view
     target, position = view or ([middle[0], middle[1] + 0.1 * spacing, 0], [middle[0], middle[1] + 0.1 * spacing - 0.8 * half, 0.6 * half])
     viewer.renderer.camera.target = target
     viewer.renderer.camera.position = position
@@ -593,6 +571,6 @@ bridges = {name: materialise(skeleton, form, graphs[name]) for name, (skeleton, 
 for name, parts in bridges.items():
     print(f"5. {name}: {len(parts['deck'])} deck blocks, {len(parts['balustrades'])} balustrade blocks")
 
-# viewer: the nine bridges on the grid of step 4
+# viewer: the bridge
 show(bridges)
 ```
